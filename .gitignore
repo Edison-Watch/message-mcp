@@ -10,5 +10,5 @@ homeserver.yaml
 account.txt
 __pycache__/
 node_modules/
-docs/diagrams/architecture.html
 .DS_Store
+docs/diagrams/*.html

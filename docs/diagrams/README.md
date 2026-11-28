@@ -1,7 +1,7 @@
 # Diagram generator
 
 `architecture.py` writes `architecture.html` (inline SVG plus HTML device mockups);
-`render.js` screenshots it to `docs/architecture.png` with Playwright at 2x.
+`render.js` screenshots it to `docs/architecture.png` with Playwright at 2x (`node render.js`).
 
 ```bash
 cd docs/diagrams && python3 architecture.py && node render.js
@@ -13,3 +13,9 @@ cd docs/diagrams && python3 architecture.py && node render.js
 - `icons_lib.py` holds the inline line icons and loads the SVGs in `icons/`
   (from eito.me/icons, Wikimedia Commons and the PostgreSQL project), recoloring all
   but the native-color logos.
+
+README panels (`roundtrip`, `quickstart`, `policy`, `ban-risk`) come from `panels.py`:
+
+```bash
+cd docs/diagrams && python3 panels.py && while read n w h; do node render.js $n $w $h; done < panels.sizes
+```
