@@ -1,0 +1,14 @@
+# local prototype state: venvs, Synapse data, bridge DB, session keys, logins
+prototype/.state/
+*.db
+*.db-shm
+*.db-wal
+*.log
+registration.yaml
+homeserver.yaml
+*.signing.key
+account.txt
+__pycache__/
+node_modules/
+docs/diagrams/architecture.html
+.DS_Store

@@ -1,0 +1,15 @@
+# Diagram generator
+
+`architecture.py` writes `architecture.html` (inline SVG plus HTML device mockups);
+`render.js` screenshots it to `docs/architecture.png` with Playwright at 2x.
+
+```bash
+cd docs/diagrams && python3 architecture.py && node render.js
+```
+
+- Palette: Baseline Black `#000000`, Graphene Grey `#9BA4A6`, Core Cyan `#C3FFFD`,
+  Wavelength White `#F9F9F9`; Circuit Green / Infra Red only for allowed / blocked.
+  Third-party marks (WhatsApp, PostgreSQL) keep their native colors.
+- `icons_lib.py` holds the inline line icons and loads the SVGs in `icons/`
+  (from eito.me/icons, Wikimedia Commons and the PostgreSQL project), recoloring all
+  but the native-color logos.
