@@ -1,0 +1,122 @@
+# message-mcp v1 spec: on-device stdio MCP
+
+Status: draft from the product interview, 2026-11-28. Remote MCP is a later phase.
+
+![Architecture](architecture.png)
+
+## 1. What we're building
+
+One small binary that runs on the user's own computer and gives any MCP client safe,
+policy-checked access to the user's messaging accounts over **stdio**. The MCP client
+launches it on demand; nothing runs in the background and nothing is hosted.
+
+| Decision | Choice |
+|---|---|
+| Architecture | Single Go binary. Each network's mautrix **bridgev2 `NetworkConnector`** is compiled in. In place of Matrix, our own **MCP connector** implements bridgev2's `MatrixConnector` interface. No homeserver, no Matrix. |
+| Transport | MCP over stdio |
+| Platforms | macOS, Linux, Windows |
+| Install | `npx message-mcp` and Homebrew (tap this repo by URL; formula updated by GoReleaser) |
+| Audience | Open-source on-device core; the hosted remote MCP is the paid product (see the licensing section) |
+| Accounts | One account per network per install |
+| History | Rolling 30-day window in a local SQLite DB, encrypted with a key held in the OS keychain |
+
+Measured footprint of a WhatsApp-only build: **16 MB** binary (6 MB gzipped), **~23 MB** RAM
+at idle. Each extra network adds a few MB; Signal adds more (native libsignal).
+
+## 2. Networks
+
+| Release | Networks | Source |
+|---|---|---|
+| **v1** | WhatsApp, Telegram, LinkedIn, Signal, Instagram, Messenger, Slack, X DMs, Google Messages (bonus) | Existing mautrix bridgev2 connectors (`whatsapp`, `telegram`, `linkedin`, `signal`, `meta`, `slack`, `twitter`, `gmessages`) |
+| **v1.1** | Discord | Port mautrix-discord (old framework) to bridgev2 |
+| **v1.1** | iMessage (macOS only) | Native Mac approach: read the local Messages database, send via AppleScript; or port mautrix-imessage |
+| Research | WeChat | No mautrix bridge. Community options hook the WeChat desktop app; high ToS and ban risk |
+
+Telegram needs a Telegram API ID and hash. Signal's native code complicates cross-compiling
+for three operating systems; budget CI time for it.
+
+## 3. MCP clients
+
+| Client | v1 (stdio) | Note |
+|---|---|---|
+| Claude Desktop | ✅ | primary target; config-file install must be one line |
+| Gemini CLI / Antigravity | ✅ | standard stdio config |
+| ChatGPT | ❌ in v1 | only supports remote MCP; covered by the remote phase |
+| Grokbot, Muse | to verify | confirm stdio MCP support before promising |
+
+## 4. Tools
+
+Network-neutral names, so every network shares one tool set. Every tool takes an optional
+`network`; chat and message IDs are globally unique strings.
+
+| Group | Tools |
+|---|---|
+| Accounts | `accounts_list`, `account_login_start(network)`, `account_login_submit(login_id, values)`, `account_logout(network)` |
+| Chats | `chats_list`, `chats_search(query)`, `chat_info(chat_id)` |
+| Messages | `messages_read(chat_id, limit, before)`, `messages_search(query, chat_id?)`, `messages_send(chat_id, text)`, `messages_reply(message_id, text)`, `messages_react(message_id, emoji)` |
+| Media | `media_download(message_id)` (returns a local file path), `media_send(chat_id, file_path, caption?)` |
+| Groups | `groups_list`, `group_members(chat_id)` (group posting goes through `messages_send`) |
+| Safety | `policy_status` (current limits and remaining budget), `audit_log(limit)` |
+
+**Linking happens in chat.** bridgev2 already models every network's login as steps:
+user input, cookies, or display-and-wait. `account_login_start` returns the first step
+(for example, a WhatsApp pairing code to type on the phone, or a Telegram code prompt).
+`account_login_submit` advances it. No terminal needed.
+
+## 5. Policy gate (on by default, configurable)
+
+Every send-type tool (`messages_send`, `messages_reply`, `messages_react`, `media_send`) passes
+the gate before reaching the network. A blocked call returns a clear reason to the agent.
+
+| Rule | Default |
+|---|---|
+| Reply-first | Can only send in chats with an inbound message in the last 14 days; no cold messages |
+| Rate caps | 30 sends/hour, 200/day per account; 10/hour and 50/day for the first 14 days after linking |
+| No broadcast | Block the same or near-identical text going to more than 3 chats within 10 minutes |
+| Audit log | Append-only local log of every send attempt, allowed or blocked, with the reason |
+| Kill switch | `MESSAGE_MCP_SENDING=off` disables all sends instantly |
+
+Behavior on send is auto-send when the policy allows. No per-message confirmation by default.
+
+## 6. Data and security
+
+- All state lives in one per-user data directory (OS standard location), mode 0700.
+- Session keys and message history in SQLite, encrypted; the key is in the macOS Keychain,
+  Windows Credential Manager or Secret Service (Linux).
+- History pruned to 30 days. Media downloads go to a cache directory with the same retention.
+- No telemetry by default.
+
+## 7. Licensing: decision needed ⚠️
+
+The mautrix bridge connectors are **AGPL-3.0**. The libraries under them (`mautrix-go`,
+`whatsmeow`) are **MPL-2.0**.
+
+- Compiling the connectors into our binary makes **the binary AGPL**. That fits an open-source
+  on-device core: we publish its source.
+- AGPL's network clause means the **hosted remote version** must also offer its source to users if
+  it runs these connectors, including our modifications.
+- Options to discuss, with a lawyer:
+  1. AGPL everything, and monetize hosting, operations and support (code is open, service is paid).
+  2. Ask the mautrix maintainers about a commercial license.
+  3. Hosted version runs **unmodified** bridges as separate processes over Matrix (today's
+     prototype shape), keeping our gateway separate from the AGPL code.
+  4. Write our own connectors on the MPL libraries for selected networks (WhatsApp first).
+
+## 8. Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| M0 | **Spike**: MCP connector implementing `MatrixConnector`, WhatsApp only | Link by pairing code, read and reply from Claude Desktop |
+| M1 | Full tool set + policy gate + audit log + encrypted storage | All tools pass integration tests against a test account |
+| M2 | Add Telegram, LinkedIn, Signal, Meta, Slack, X, Google Messages | Each network: link, read, send, react |
+| M3 | Packaging: GoReleaser, npx wrapper, Homebrew formula, CI for 3 OSes | `npx message-mcp` works on all 3 |
+| M4 | v1.1: Discord port, iMessage | |
+
+## 9. Risks
+
+| Risk | Mitigation |
+|---|---|
+| `MatrixConnector` was designed for Matrix, not MCP; using it this way is unofficial | M0 spike proves it with WhatsApp before committing to the rest |
+| Account bans (all unofficial protocols) | Policy gate defaults; on-device means the user's own IP; clear disclosure |
+| Upstream bridge changes break our connector | Pin bridge versions; CI against upstream weekly |
+| AGPL obligations | Resolve section 7 before the remote phase |
