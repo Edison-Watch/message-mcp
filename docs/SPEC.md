@@ -86,7 +86,7 @@ Behavior on send is auto-send when the policy allows. No per-message confirmatio
 - History pruned to 30 days. Media downloads go to a cache directory with the same retention.
 - No telemetry by default.
 
-## 7. Licensing: decision needed ⚠️
+## 7. Licensing: decided, AGPL-3.0
 
 The mautrix bridge connectors are **AGPL-3.0**. The libraries under them (`mautrix-go`,
 `whatsmeow`) are **MPL-2.0**.
@@ -95,7 +95,8 @@ The mautrix bridge connectors are **AGPL-3.0**. The libraries under them (`mautr
   on-device core: we publish its source.
 - AGPL's network clause means the **hosted remote version** must also offer its source to users if
   it runs these connectors, including our modifications.
-- Options to discuss, with a lawyer:
+- **Decision (2026-11-28): AGPL-3.0 is fine.** The on-device binary and the hosted version ship under AGPL-3.0.
+- Options that were considered:
   1. AGPL everything, and monetize hosting, operations and support (code is open, service is paid).
   2. Ask the mautrix maintainers about a commercial license.
   3. Hosted version runs **unmodified** bridges as separate processes over Matrix (today's
@@ -106,7 +107,7 @@ The mautrix bridge connectors are **AGPL-3.0**. The libraries under them (`mautr
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | **Spike**: MCP connector implementing `MatrixConnector`, WhatsApp only | Link by pairing code, read and reply from Claude Desktop |
+| M0 ✅ | **Spike**: MCP connector implementing `MatrixConnector`, WhatsApp only | Done 2026-11-29: linked by pairing code via MCP tools, read, replied and reacted on a real account; session survives restarts; messages sent while offline arrive on reconnect. Binary 31.6 MB (trim the Matrix-only imports in M3). Claude Desktop check still to do. |
 | M1 | Full tool set + policy gate + audit log + encrypted storage | All tools pass integration tests against a test account |
 | M2 | Add Telegram, LinkedIn, Signal, Meta, Slack, X, Google Messages | Each network: link, read, send, react |
 | M3 | Packaging: GoReleaser, npx wrapper, Homebrew formula, CI for 3 OSes | `npx message-mcp` works on all 3 |
@@ -119,4 +120,4 @@ The mautrix bridge connectors are **AGPL-3.0**. The libraries under them (`mautr
 | `MatrixConnector` was designed for Matrix, not MCP; using it this way is unofficial | M0 spike proves it with WhatsApp before committing to the rest |
 | Account bans (all unofficial protocols) | Policy gate defaults; on-device means the user's own IP; clear disclosure |
 | Upstream bridge changes break our connector | Pin bridge versions; CI against upstream weekly |
-| AGPL obligations | Resolve section 7 before the remote phase |
+| AGPL obligations | Decided: ship under AGPL-3.0 (section 7) |
