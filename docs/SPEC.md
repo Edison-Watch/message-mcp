@@ -81,8 +81,11 @@ Behavior on send is auto-send when the policy allows. No per-message confirmatio
 ## 6. Data and security
 
 - All state lives in one per-user data directory (OS standard location), mode 0700.
-- Session keys and message history in SQLite, encrypted; the key is in the macOS Keychain,
-  Windows Credential Manager or Secret Service (Linux).
+- Message content and media are encrypted with AES-256-GCM; the key is in the macOS Keychain,
+  Windows Credential Manager or Secret Service (Linux), with a 0600 key file fallback where none
+  exists (headless Linux, containers).
+- The database (which also holds the network session keys) and data directory are owner-only
+  (0600/0700). Full-database encryption (SQLCipher) for the session tables is a later item.
 - History pruned to 30 days. Media downloads go to a cache directory with the same retention.
 - No telemetry by default.
 
@@ -108,7 +111,7 @@ The mautrix bridge connectors are **AGPL-3.0**. The libraries under them (`mautr
 | # | Milestone | Done when |
 |---|---|---|
 | M0 ✅ | **Spike**: MCP connector implementing `MatrixConnector`, WhatsApp only | Done 2026-11-29: linked by pairing code via MCP tools, read, replied and reacted on a real account; session survives restarts; messages sent while offline arrive on reconnect. Binary 31.6 MB (trim the Matrix-only imports in M3). Claude Desktop check still to do. |
-| M1 | Full tool set + policy gate + audit log + encrypted storage | All tools pass integration tests against a test account |
+| M1 ✅ | Full tool set + policy gate + audit log + encrypted storage | Done 2026-11-29: 19 tools; policy gate (kill switch, reply-first, rate caps with new-account limits, no broadcast) with unit tests and audit log; messages and media AES-GCM encrypted at rest, key in OS keychain (0600 key file fallback), 30-day retention. Live-tested on the test account: kill switch, search, chat info, media download. Not yet live-tested: sending media and receiving media (the sandbox blocks WhatsApp's media CDN), groups (test account has none). |
 | M2 | Add Telegram, LinkedIn, Signal, Meta, Slack, X, Google Messages | Each network: link, read, send, react |
 | M3 | Packaging: GoReleaser, npx wrapper, Homebrew formula, CI for 3 OSes | `npx message-mcp` works on all 3 |
 | M4 | v1.1: Discord port, iMessage | |

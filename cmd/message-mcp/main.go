@@ -30,10 +30,15 @@ import (
 	"maunium.net/go/mautrix/bridgev2/matrix/mxmain"
 
 	"github.com/Edison-Watch/message-mcp/internal/mcpbridge"
+	"github.com/Edison-Watch/message-mcp/internal/policy"
+	"github.com/Edison-Watch/message-mcp/internal/secure"
 	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
 
-var version = "0.0.1-m0"
+// retention is how long messages and media are kept on disk.
+const retention = 30 * 24 * time.Hour
+
+var version = "0.1.0-m1"
 
 func defaultDataDir() string {
 	if dir, err := os.UserConfigDir(); err == nil {
@@ -107,6 +112,7 @@ func run(dataDir string) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	db.Log = dbutil.ZeroLogger(log.With().Str("component", "db").Logger())
+	lockDown(dataDir)
 
 	wa := &connector.WhatsAppConnector{}
 	cfg, err := loadConfig(wa)
@@ -114,7 +120,14 @@ func run(dataDir string) error {
 		return fmt.Errorf("config: %w", err)
 	}
 
-	mc := mcpbridge.New(mcpbridge.NewStore(db.RawDB), "mcp.local", filepath.Join(dataDir, "media"),
+	box, err := secure.Open(dataDir)
+	if err != nil {
+		return fmt.Errorf("encryption key: %w", err)
+	}
+	if box.KeySource != "keychain" {
+		log.Warn().Msg("No OS keychain available; the data key is stored in data.key next to the database")
+	}
+	mc := mcpbridge.New(mcpbridge.NewStore(db.RawDB, box), "mcp.local", filepath.Join(dataDir, "media"),
 		log.With().Str("component", "mcpbridge").Logger())
 	br := bridgev2.NewBridge("", db, log, &cfg.Bridge, mc, wa, commands.NewProcessor)
 
@@ -124,9 +137,53 @@ func run(dataDir string) error {
 		return fmt.Errorf("start bridge: %w", err)
 	}
 	defer br.StopWithTimeout(5 * time.Second)
+	lockDown(dataDir) // again: a fresh database file exists only after Start
+
+	gate, err := policy.New(ctx, db.RawDB, policy.DefaultConfig())
+	if err != nil {
+		return fmt.Errorf("policy: %w", err)
+	}
+	exportDir := filepath.Join(dataDir, "exports")
+	go retentionLoop(ctx, mc.Store, exportDir, log)
 
 	s := server.NewMCPServer("message-mcp", version, server.WithToolCapabilities(false))
-	tools.New(br, mc).Register(s)
+	tools.New(br, mc, gate, exportDir).Register(s)
 	log.Info().Str("data_dir", dataDir).Msg("Serving MCP over stdio")
 	return server.ServeStdio(s)
+}
+
+// retentionLoop prunes stored messages and media past the retention window,
+// and clears files handed to the agent by media_download after a day.
+func retentionLoop(ctx context.Context, store *mcpbridge.Store, exportDir string, log zerolog.Logger) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		events, media, err := store.Prune(ctx, time.Now().Add(-retention))
+		if err != nil {
+			log.Err(err).Msg("Retention prune failed")
+		} else if events+media > 0 {
+			log.Info().Int64("events", events).Int64("media", media).Msg("Pruned old data")
+		}
+		if entries, err := os.ReadDir(exportDir); err == nil {
+			for _, e := range entries {
+				if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 24*time.Hour {
+					_ = os.Remove(filepath.Join(exportDir, e.Name()))
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// lockDown keeps the data directory and database owner-only: WhatsApp
+// session keys live in the database.
+func lockDown(dataDir string) {
+	_ = os.Chmod(dataDir, 0o700)
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Chmod(filepath.Join(dataDir, "message-mcp.db"+suffix), 0o600)
+	}
 }

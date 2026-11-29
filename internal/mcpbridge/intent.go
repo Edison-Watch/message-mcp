@@ -73,19 +73,27 @@ func (in *Intent) DownloadMedia(ctx context.Context, uri id.ContentURIString, _ 
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	return in.c.Store.ReadMediaFile(path)
 }
 
+// DownloadMediaToFile hands the bridge a short-lived decrypted copy.
 func (in *Intent) DownloadMediaToFile(ctx context.Context, uri id.ContentURIString, _ *event.EncryptedFileInfo, _ bool, callback func(*os.File) error) error {
-	path, err := in.mediaPath(ctx, uri)
+	data, err := in.DownloadMedia(ctx, uri, nil)
 	if err != nil {
 		return err
 	}
-	f, err := os.Open(path)
+	f, err := os.CreateTemp(in.c.MediaDir, "dl-*")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name())
 	defer f.Close()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	return callback(f)
 }
 
@@ -106,7 +114,7 @@ func (in *Intent) UploadMedia(ctx context.Context, _ id.RoomID, data []byte, fil
 	if err != nil {
 		return "", nil, err
 	}
-	if err = os.WriteFile(path, data, 0o600); err != nil {
+	if err = in.c.Store.WriteMediaFile(path, data); err != nil {
 		return "", nil, err
 	}
 	return in.mxc(mediaID), nil, in.c.Store.PutMedia(ctx, mediaID, path, fileName, mimeType)
@@ -117,43 +125,30 @@ func (in *Intent) UploadMediaStream(ctx context.Context, _ id.RoomID, _ int64, _
 	if err != nil {
 		return "", nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp := path + ".part"
+	defer os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", nil, err
 	}
 	res, err := cb(f)
 	_ = f.Close()
 	if err != nil {
-		_ = os.Remove(path)
 		return "", nil, err
 	}
+	src := tmp
 	if res.ReplacementFile != "" {
-		if err = moveFile(res.ReplacementFile, path); err != nil {
-			return "", nil, err
-		}
+		src = res.ReplacementFile
+		defer os.Remove(res.ReplacementFile)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", nil, err
+	}
+	if err = in.c.Store.WriteMediaFile(path, data); err != nil {
+		return "", nil, err
 	}
 	return in.mxc(mediaID), nil, in.c.Store.PutMedia(ctx, mediaID, path, res.FileName, res.MimeType)
-}
-
-func moveFile(src, dst string) error {
-	if os.Rename(src, dst) == nil {
-		return nil
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err = io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	_ = os.Remove(src)
-	return out.Close()
 }
 
 func (in *Intent) SetDisplayName(context.Context, string) error             { return nil }

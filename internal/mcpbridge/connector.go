@@ -217,7 +217,16 @@ func (c *Connector) newEventID() id.EventID {
 
 // SendAsUser injects an event from the local user into the bridge, as if they
 // had sent it in the Matrix room, and waits for the network's verdict.
-func (c *Connector) SendAsUser(ctx context.Context, roomID id.RoomID, evtType event.Type, content any, timeout time.Duration) (id.EventID, error) {
+func (c *Connector) SendAsUser(ctx context.Context, roomID id.RoomID, evtType event.Type, content any, timeout time.Duration) (evtID id.EventID, err error) {
+	evtID, err = c.sendAsUser(ctx, roomID, evtType, content, timeout)
+	if err != nil && evtID != "" {
+		// Keep local history truthful: a rejected send never happened.
+		_ = c.Store.DeleteEvent(context.WithoutCancel(ctx), evtID)
+	}
+	return evtID, err
+}
+
+func (c *Connector) sendAsUser(ctx context.Context, roomID id.RoomID, evtType event.Type, content any, timeout time.Duration) (id.EventID, error) {
 	evt := &event.Event{
 		Sender:    c.UserMXID,
 		Type:      evtType,
