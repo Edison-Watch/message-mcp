@@ -1,4 +1,4 @@
-// Package tools exposes a bridgev2 bridge as MCP tools.
+// Package tools exposes one or more bridgev2 bridges as a single set of MCP tools.
 package tools
 
 import (
@@ -35,17 +35,25 @@ const (
 	maxMediaSize = 64 << 20
 )
 
+// Net is one running network bridge.
+type Net struct {
+	ID     string
+	Name   string
+	Note   string
+	Bridge *bridgev2.Bridge
+	MC     *mcpbridge.Connector
+}
+
 type Tools struct {
-	br        *bridgev2.Bridge
-	mc        *mcpbridge.Connector
+	nets      []*Net
 	gate      *policy.Gate
 	exportDir string
 	login     *loginSession
 	mu        sync.Mutex
 }
 
-func New(br *bridgev2.Bridge, mc *mcpbridge.Connector, gate *policy.Gate, exportDir string) *Tools {
-	return &Tools{br: br, mc: mc, gate: gate, exportDir: exportDir}
+func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
+	return &Tools{nets: nets, gate: gate, exportDir: exportDir}
 }
 
 func jsonResult(v any) (*mcp.CallToolResult, error) {
@@ -60,126 +68,177 @@ func errResult(format string, a ...any) (*mcp.CallToolResult, error) {
 	return mcp.NewToolResultError(fmt.Sprintf(format, a...)), nil
 }
 
-// Register adds all tools to an MCP server.
+// ---------- routing ----------
+
+func (t *Tools) netByID(id string) *Net {
+	for _, n := range t.nets {
+		if n.ID == id {
+			return n
+		}
+	}
+	return nil
+}
+
+func (t *Tools) netIDs() []string {
+	var ids []string
+	for _, n := range t.nets {
+		ids = append(ids, n.ID)
+	}
+	return ids
+}
+
+// portal finds which network owns a chat ID.
+func (t *Tools) portal(ctx context.Context, chatID string) (*Net, *bridgev2.Portal, error) {
+	for _, n := range t.nets {
+		p, err := n.Bridge.GetPortalByMXID(ctx, id.RoomID(chatID))
+		if err != nil {
+			return nil, nil, err
+		} else if p != nil {
+			return n, p, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("unknown chat_id %s", chatID)
+}
+
+// target finds which network stores a message ID.
+func (t *Tools) target(ctx context.Context, messageID string) (*Net, *event.Event, error) {
+	for _, n := range t.nets {
+		evt, err := n.MC.Store.GetEvent(ctx, id.EventID(messageID))
+		if err != nil {
+			return nil, nil, err
+		} else if evt != nil {
+			return n, evt, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("unknown message_id %s", messageID)
+}
+
+func (n *Net) user(ctx context.Context) (*bridgev2.User, error) {
+	return n.Bridge.GetUserByMXID(ctx, n.MC.UserMXID)
+}
+
+// ---------- registration ----------
+
 func (t *Tools) Register(s *server.MCPServer) {
-	network := t.br.Network.GetName().DisplayName
 	chatID := mcp.WithString("chat_id", mcp.Required(), mcp.Description("Chat ID from chats_list"))
 	messageID := mcp.WithString("message_id", mcp.Required(), mcp.Description("Message ID from messages_read"))
 
-	// Accounts
-	s.AddTool(mcp.NewTool("accounts_list", mcp.WithDescription("List linked messaging accounts and their connection state.")), t.accountsList)
-	var flows []string
-	for _, f := range t.br.Network.GetLoginFlows() {
-		flows = append(flows, fmt.Sprintf("%q (%s)", f.ID, f.Description))
+	var netLines []string
+	for _, n := range t.nets {
+		var flows []string
+		for _, f := range n.Bridge.Network.GetLoginFlows() {
+			flows = append(flows, fmt.Sprintf("%q", f.ID))
+		}
+		netLines = append(netLines, fmt.Sprintf("%s (%s): flows %s; %s", n.ID, n.Name, strings.Join(flows, ", "), n.Note))
 	}
+
+	// Accounts
+	s.AddTool(mcp.NewTool("networks_list", mcp.WithDescription("List the messaging networks this server supports and how to log in to each.")), t.networksList)
+	s.AddTool(mcp.NewTool("accounts_list", mcp.WithDescription("List linked accounts on all networks and their connection state.")), t.accountsList)
 	s.AddTool(mcp.NewTool("account_login_start",
-		mcp.WithDescription("Start linking a "+network+" account. Returns the first login step. Flows: "+strings.Join(flows, "; ")),
-		mcp.WithString("flow", mcp.Required(), mcp.Description("Login flow ID")),
+		mcp.WithDescription("Start linking an account. Returns the first login step. Networks:\n"+strings.Join(netLines, "\n")),
+		mcp.WithString("network", mcp.Required(), mcp.Description("Network ID: "+strings.Join(t.netIDs(), ", "))),
+		mcp.WithString("flow", mcp.Description("Login flow ID; defaults to the network's first flow")),
 	), t.loginStart)
 	s.AddTool(mcp.NewTool("account_login_submit",
-		mcp.WithDescription("Submit input for the current login step, e.g. {\"phone_number\": \"+447700900123\"}. Keys are the field ids from the step."),
+		mcp.WithDescription("Submit input or cookies for the current login step, keyed by the field ids from the step."),
 		mcp.WithObject("values", mcp.Required(), mcp.Description("Field id to value")),
 	), t.loginSubmit)
-	s.AddTool(mcp.NewTool("account_login_status", mcp.WithDescription("Get the current login step, e.g. whether the user has entered the pairing code yet.")), t.loginStatus)
+	s.AddTool(mcp.NewTool("account_login_status", mcp.WithDescription("Get the current login step, e.g. whether the user has scanned the QR or entered the code.")), t.loginStatus)
 	s.AddTool(mcp.NewTool("account_logout",
 		mcp.WithDescription("Unlink an account. This removes the linked device and its stored session."),
+		mcp.WithString("network", mcp.Required(), mcp.Description("Network ID")),
 		mcp.WithString("login_id", mcp.Required(), mcp.Description("login_id from accounts_list")),
 	), t.accountLogout)
 
 	// Chats
-	s.AddTool(mcp.NewTool("chats_list",
-		mcp.WithDescription("List chats, most recently active first."),
-		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")),
-	), t.chatsList)
-	s.AddTool(mcp.NewTool("chats_search",
-		mcp.WithDescription("Find chats whose name contains the query."),
+	netFilter := mcp.WithString("network", mcp.Description("Only this network"))
+	s.AddTool(mcp.NewTool("chats_list", mcp.WithDescription("List chats across all networks, most recently active first."),
+		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")), netFilter), t.chatsList)
+	s.AddTool(mcp.NewTool("chats_search", mcp.WithDescription("Find chats whose name contains the query."),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Text to look for in chat names")),
-		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")),
-	), t.chatsSearch)
-	s.AddTool(mcp.NewTool("chat_info", mcp.WithDescription("Details about one chat: name, type, members, last activity, whether the agent may reply."), chatID), t.chatInfo)
+		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")), netFilter), t.chatsSearch)
+	s.AddTool(mcp.NewTool("chat_info", mcp.WithDescription("Details about one chat: network, name, type, members, last activity, whether the agent may reply."), chatID), t.chatInfo)
 
 	// Messages
-	s.AddTool(mcp.NewTool("messages_read",
-		mcp.WithDescription("Read messages in a chat, oldest first."),
-		chatID,
-		mcp.WithNumber("limit", mcp.Description("Max messages (default 20)")),
-		mcp.WithString("before", mcp.Description("Only messages older than this message_id (for paging back)")),
-	), t.messagesRead)
-	s.AddTool(mcp.NewTool("messages_search",
-		mcp.WithDescription("Search stored messages (last 30 days) for text, newest first."),
+	s.AddTool(mcp.NewTool("messages_read", mcp.WithDescription("Read messages in a chat, oldest first."),
+		chatID, mcp.WithNumber("limit", mcp.Description("Max messages (default 20)")),
+		mcp.WithString("before", mcp.Description("Only messages older than this message_id (for paging back)"))), t.messagesRead)
+	s.AddTool(mcp.NewTool("messages_search", mcp.WithDescription("Search stored messages (last 30 days) across networks, newest first."),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Text to look for")),
-		mcp.WithString("chat_id", mcp.Description("Limit to one chat")),
-		mcp.WithNumber("limit", mcp.Description("Max results (default 20)")),
-	), t.messagesSearch)
-	s.AddTool(mcp.NewTool("messages_send",
-		mcp.WithDescription("Send a text message. Subject to the policy gate (see policy_status)."),
-		chatID, mcp.WithString("text", mcp.Required(), mcp.Description("Message text")),
-	), t.messagesSend)
-	s.AddTool(mcp.NewTool("messages_reply",
-		mcp.WithDescription("Reply to a specific message. Subject to the policy gate."),
-		messageID, mcp.WithString("text", mcp.Required(), mcp.Description("Reply text")),
-	), t.messagesReply)
-	s.AddTool(mcp.NewTool("messages_react",
-		mcp.WithDescription("React to a message with an emoji. Subject to the policy gate."),
-		messageID, mcp.WithString("emoji", mcp.Required(), mcp.Description("A single emoji, e.g. 👍")),
-	), t.messagesReact)
+		mcp.WithString("chat_id", mcp.Description("Limit to one chat")), netFilter,
+		mcp.WithNumber("limit", mcp.Description("Max results (default 20)"))), t.messagesSearch)
+	s.AddTool(mcp.NewTool("messages_send", mcp.WithDescription("Send a text message. Subject to the policy gate (see policy_status)."),
+		chatID, mcp.WithString("text", mcp.Required(), mcp.Description("Message text"))), t.messagesSend)
+	s.AddTool(mcp.NewTool("messages_reply", mcp.WithDescription("Reply to a specific message. Subject to the policy gate."),
+		messageID, mcp.WithString("text", mcp.Required(), mcp.Description("Reply text"))), t.messagesReply)
+	s.AddTool(mcp.NewTool("messages_react", mcp.WithDescription("React to a message with an emoji. Subject to the policy gate."),
+		messageID, mcp.WithString("emoji", mcp.Required(), mcp.Description("A single emoji, e.g. 👍"))), t.messagesReact)
 
 	// Media
 	s.AddTool(mcp.NewTool("media_download",
-		mcp.WithDescription("Save the image, video, voice note or file attached to a message to a local file and return its path."),
-		messageID,
-	), t.mediaDownload)
-	s.AddTool(mcp.NewTool("media_send",
-		mcp.WithDescription("Send a local file (image, video, audio or document) to a chat. Subject to the policy gate."),
-		chatID,
-		mcp.WithString("file_path", mcp.Required(), mcp.Description("Absolute path of the file to send")),
-		mcp.WithString("caption", mcp.Description("Optional caption")),
-	), t.mediaSend)
+		mcp.WithDescription("Save the image, video, voice note or file attached to a message to a local file and return its path."), messageID), t.mediaDownload)
+	s.AddTool(mcp.NewTool("media_send", mcp.WithDescription("Send a local file (image, video, audio or document) to a chat. Subject to the policy gate."),
+		chatID, mcp.WithString("file_path", mcp.Required(), mcp.Description("Absolute path of the file to send")),
+		mcp.WithString("caption", mcp.Description("Optional caption"))), t.mediaSend)
 
 	// Groups
-	s.AddTool(mcp.NewTool("groups_list",
-		mcp.WithDescription("List group chats. To post in a group, use messages_send with its chat_id."),
-		mcp.WithNumber("limit", mcp.Description("Max groups (default 50)")),
-	), t.groupsList)
+	s.AddTool(mcp.NewTool("groups_list", mcp.WithDescription("List group chats. To post in a group, use messages_send with its chat_id."),
+		mcp.WithNumber("limit", mcp.Description("Max groups (default 50)")), netFilter), t.groupsList)
 	s.AddTool(mcp.NewTool("group_members", mcp.WithDescription("List the members of a group chat."), chatID), t.groupMembers)
 
 	// Safety
-	s.AddTool(mcp.NewTool("policy_status", mcp.WithDescription("Current send limits, how much budget is left, and whether sending is enabled.")), t.policyStatus)
-	s.AddTool(mcp.NewTool("audit_log",
-		mcp.WithDescription("Recent send attempts, allowed and blocked, with the reason."),
-		mcp.WithNumber("limit", mcp.Description("Max entries (default 20)")),
-	), t.auditLog)
-}
-
-func (t *Tools) user(ctx context.Context) (*bridgev2.User, error) {
-	return t.br.GetUserByMXID(ctx, t.mc.UserMXID)
+	s.AddTool(mcp.NewTool("policy_status", mcp.WithDescription("Current send limits per account, how much budget is left, and whether sending is enabled.")), t.policyStatus)
+	s.AddTool(mcp.NewTool("audit_log", mcp.WithDescription("Recent send attempts, allowed and blocked, with the reason."),
+		mcp.WithNumber("limit", mcp.Description("Max entries (default 20)"))), t.auditLog)
 }
 
 // ---------- accounts ----------
 
-func (t *Tools) accountsList(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	user, err := t.user(ctx)
-	if err != nil {
-		return nil, err
-	}
-	states := t.mc.LoginStates()
+func (t *Tools) networksList(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var out []map[string]any
-	for _, ul := range user.GetUserLogins() {
-		out = append(out, map[string]any{
-			"network":  t.br.Network.GetName().NetworkID,
-			"login_id": string(ul.ID),
-			"account":  ul.RemoteName,
-			"state":    string(states[ul.ID].StateEvent),
-		})
+	for _, n := range t.nets {
+		var flows []map[string]string
+		for _, f := range n.Bridge.Network.GetLoginFlows() {
+			flows = append(flows, map[string]string{"id": f.ID, "name": fmt.Sprint(f.Name), "description": fmt.Sprint(f.Description)})
+		}
+		out = append(out, map[string]any{"network": n.ID, "name": n.Name, "login": n.Note, "flows": flows})
+	}
+	return jsonResult(out)
+}
+
+func (t *Tools) accountsList(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var out []map[string]any
+	for _, n := range t.nets {
+		user, err := n.user(ctx)
+		if err != nil {
+			return nil, err
+		}
+		states := n.MC.LoginStates()
+		for _, ul := range user.GetUserLogins() {
+			out = append(out, map[string]any{
+				"network": n.ID, "login_id": string(ul.ID), "account": ul.RemoteName, "state": string(states[ul.ID].StateEvent),
+			})
+		}
 	}
 	if len(out) == 0 {
-		return mcp.NewToolResultText("No accounts linked. Use account_login_start."), nil
+		return mcp.NewToolResultText("No accounts linked. Use networks_list, then account_login_start."), nil
 	}
 	return jsonResult(out)
 }
 
 func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	user, err := t.user(ctx)
+	n := t.netByID(req.GetString("network", ""))
+	if n == nil {
+		return errResult("unknown network; choose one of: %s", strings.Join(t.netIDs(), ", "))
+	}
+	flow := req.GetString("flow", "")
+	if flow == "" {
+		if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
+			flow = flows[0].ID
+		}
+	}
+	user, err := n.user(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -187,20 +246,20 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if t.login != nil && t.login.proc != nil {
 		t.login.proc.Cancel()
 	}
-	proc, err := t.br.Network.CreateLogin(ctx, user, req.GetString("flow", ""))
+	proc, err := n.Bridge.Network.CreateLogin(ctx, user, flow)
 	if err != nil {
 		t.mu.Unlock()
-		return errResult("could not start login: %v", err)
+		return errResult("could not start %s login (flow %q): %v", n.ID, flow, err)
 	}
-	t.login = &loginSession{proc: proc, started: time.Now()}
+	t.login = &loginSession{net: n, proc: proc, started: time.Now()}
 	ls := t.login
 	t.mu.Unlock()
-	step, err := proc.Start(t.br.BackgroundCtx)
+	step, err := proc.Start(n.Bridge.BackgroundCtx)
 	ls.set(step, err)
 	if err == nil {
-		ls.advance(t.br.BackgroundCtx)
+		ls.advance(n.Bridge.BackgroundCtx)
 	}
-	return jsonResult(describeStep(step, err, false))
+	return stepResult(n.ID, step, err, t.exportDir)
 }
 
 func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -215,11 +274,12 @@ func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	for k, v := range raw {
 		values[k] = fmt.Sprint(v)
 	}
-	if err := ls.submit(t.br.BackgroundCtx, t.br.BackgroundCtx, values); err != nil {
+	bg := ls.net.Bridge.BackgroundCtx
+	if err := ls.submit(bg, bg, values); err != nil {
 		return errResult("login step failed: %v", err)
 	}
-	step, err, waiting := ls.snapshot()
-	return jsonResult(describeStep(step, err, waiting))
+	step, err, _ := ls.snapshot()
+	return stepResult(ls.net.ID, step, err, t.exportDir)
 }
 
 func (t *Tools) loginStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -227,27 +287,32 @@ func (t *Tools) loginStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.Ca
 	ls := t.login
 	t.mu.Unlock()
 	if ls == nil {
-		return jsonResult(describeStep(nil, nil, false))
+		return jsonResult(map[string]any{"status": "not_started"})
 	}
-	step, err, waiting := ls.snapshot()
-	return jsonResult(describeStep(step, err, waiting))
+	step, err, _ := ls.snapshot()
+	return stepResult(ls.net.ID, step, err, t.exportDir)
 }
 
 func (t *Tools) accountLogout(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	ul, err := t.br.GetExistingUserLoginByID(ctx, networkid.UserLoginID(req.GetString("login_id", "")))
+	n := t.netByID(req.GetString("network", ""))
+	if n == nil {
+		return errResult("unknown network")
+	}
+	ul, err := n.Bridge.GetExistingUserLoginByID(ctx, networkid.UserLoginID(req.GetString("login_id", "")))
 	if err != nil {
 		return nil, err
 	} else if ul == nil {
-		return errResult("unknown login_id")
+		return errResult("unknown login_id on %s", n.ID)
 	}
 	ul.Logout(ctx)
-	return jsonResult(map[string]any{"status": "logged_out", "login_id": string(ul.ID)})
+	return jsonResult(map[string]any{"status": "logged_out", "network": n.ID, "login_id": string(ul.ID)})
 }
 
 // ---------- chats ----------
 
 type chatSummary struct {
 	ID       string `json:"chat_id"`
+	Network  string `json:"network"`
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	LastTime string `json:"last_message_at,omitempty"`
@@ -265,25 +330,30 @@ func chatType(p *bridgev2.Portal) string {
 	}
 }
 
-func (t *Tools) chats(ctx context.Context, filter func(*bridgev2.Portal) bool, limit int) ([]chatSummary, error) {
-	portals, err := t.br.GetAllPortalsWithMXID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	activity, err := t.mc.Store.LastActivity(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (t *Tools) chats(ctx context.Context, netID string, filter func(*bridgev2.Portal) bool, limit int) ([]chatSummary, error) {
 	var out []chatSummary
-	for _, p := range portals {
-		if p.RoomType == database.RoomTypeSpace || (filter != nil && !filter(p)) {
+	for _, n := range t.nets {
+		if netID != "" && n.ID != netID {
 			continue
 		}
-		c := chatSummary{ID: p.MXID.String(), Name: p.Name, Type: chatType(p), ts: activity[p.MXID]}
-		if c.ts > 0 {
-			c.LastTime = time.UnixMilli(c.ts).Format(time.RFC3339)
+		portals, err := n.Bridge.GetAllPortalsWithMXID(ctx)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, c)
+		activity, err := n.MC.Store.LastActivity(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range portals {
+			if p.RoomType == database.RoomTypeSpace || (filter != nil && !filter(p)) {
+				continue
+			}
+			c := chatSummary{ID: p.MXID.String(), Network: n.ID, Name: p.Name, Type: chatType(p), ts: activity[p.MXID]}
+			if c.ts > 0 {
+				c.LastTime = time.UnixMilli(c.ts).Format(time.RFC3339)
+			}
+			out = append(out, c)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ts > out[j].ts })
 	if len(out) > limit {
@@ -293,7 +363,7 @@ func (t *Tools) chats(ctx context.Context, filter func(*bridgev2.Portal) bool, l
 }
 
 func (t *Tools) chatsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	chats, err := t.chats(ctx, nil, req.GetInt("limit", 30))
+	chats, err := t.chats(ctx, req.GetString("network", ""), nil, req.GetInt("limit", 30))
 	if err != nil {
 		return nil, err
 	} else if len(chats) == 0 {
@@ -304,7 +374,8 @@ func (t *Tools) chatsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 
 func (t *Tools) chatsSearch(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	q := strings.ToLower(req.GetString("query", ""))
-	chats, err := t.chats(ctx, func(p *bridgev2.Portal) bool { return strings.Contains(strings.ToLower(p.Name), q) }, req.GetInt("limit", 30))
+	chats, err := t.chats(ctx, req.GetString("network", ""),
+		func(p *bridgev2.Portal) bool { return strings.Contains(strings.ToLower(p.Name), q) }, req.GetInt("limit", 30))
 	if err != nil {
 		return nil, err
 	} else if len(chats) == 0 {
@@ -313,32 +384,22 @@ func (t *Tools) chatsSearch(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	return jsonResult(chats)
 }
 
-func (t *Tools) portal(ctx context.Context, chatID string) (*bridgev2.Portal, error) {
-	p, err := t.br.GetPortalByMXID(ctx, id.RoomID(chatID))
-	if err != nil {
-		return nil, err
-	} else if p == nil {
-		return nil, fmt.Errorf("unknown chat_id %s", chatID)
-	}
-	return p, nil
-}
-
 func (t *Tools) chatInfo(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	p, err := t.portal(ctx, req.GetString("chat_id", ""))
+	n, p, err := t.portal(ctx, req.GetString("chat_id", ""))
 	if err != nil {
 		return errResult("%v", err)
 	}
-	members, err := t.mc.Store.Members(ctx, p.MXID)
+	members, err := n.MC.Store.Members(ctx, p.MXID)
 	if err != nil {
 		return nil, err
 	}
-	inbound, err := t.mc.Store.LastInbound(ctx, p.MXID, t.isOwn(ctx))
+	inbound, err := n.MC.Store.LastInbound(ctx, p.MXID, t.isOwn(ctx, n))
 	if err != nil {
 		return nil, err
 	}
 	info := map[string]any{
-		"chat_id": p.MXID.String(), "name": p.Name, "type": chatType(p), "topic": p.Topic,
-		"network": t.br.Network.GetName().NetworkID, "members": len(t.realMembers(members)),
+		"chat_id": p.MXID.String(), "network": n.ID, "name": p.Name, "type": chatType(p), "topic": p.Topic,
+		"members": len(realMembers(n, members)),
 	}
 	cfg := t.gate.Config()
 	if inbound.IsZero() {
@@ -351,10 +412,10 @@ func (t *Tools) chatInfo(ctx context.Context, req mcp.CallToolRequest) (*mcp.Cal
 	return jsonResult(info)
 }
 
-func (t *Tools) realMembers(members map[id.UserID]*event.MemberEventContent) []id.UserID {
+func realMembers(n *Net, members map[id.UserID]*event.MemberEventContent) []id.UserID {
 	var out []id.UserID
 	for uid, m := range members {
-		if _, ok := t.mc.ParseGhostMXID(uid); ok && m.Membership == event.MembershipJoin {
+		if _, ok := n.MC.ParseGhostMXID(uid); ok && m.Membership == event.MembershipJoin {
 			out = append(out, uid)
 		}
 	}
@@ -362,7 +423,8 @@ func (t *Tools) realMembers(members map[id.UserID]*event.MemberEventContent) []i
 }
 
 func (t *Tools) groupsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	chats, err := t.chats(ctx, func(p *bridgev2.Portal) bool { return p.RoomType != database.RoomTypeDM }, req.GetInt("limit", 50))
+	chats, err := t.chats(ctx, req.GetString("network", ""),
+		func(p *bridgev2.Portal) bool { return p.RoomType != database.RoomTypeDM }, req.GetInt("limit", 50))
 	if err != nil {
 		return nil, err
 	} else if len(chats) == 0 {
@@ -372,34 +434,35 @@ func (t *Tools) groupsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 }
 
 func (t *Tools) groupMembers(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	p, err := t.portal(ctx, req.GetString("chat_id", ""))
+	n, p, err := t.portal(ctx, req.GetString("chat_id", ""))
 	if err != nil {
 		return errResult("%v", err)
 	}
-	members, err := t.mc.Store.Members(ctx, p.MXID)
+	members, err := n.MC.Store.Members(ctx, p.MXID)
 	if err != nil {
 		return nil, err
 	}
+	own := t.isOwn(ctx, n)
 	var out []map[string]any
-	for _, uid := range t.realMembers(members) {
-		ghostID, _ := t.mc.ParseGhostMXID(uid)
-		out = append(out, map[string]any{"name": t.senderName(ctx, uid), "id": string(ghostID), "is_me": t.isOwn(ctx)(uid)})
+	for _, uid := range realMembers(n, members) {
+		ghostID, _ := n.MC.ParseGhostMXID(uid)
+		out = append(out, map[string]any{"name": t.senderName(ctx, n, uid), "id": string(ghostID), "is_me": own(uid)})
 	}
 	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]["name"]) < fmt.Sprint(out[j]["name"]) })
-	return jsonResult(map[string]any{"chat_id": p.MXID.String(), "name": p.Name, "member_count": len(out), "members": out})
+	return jsonResult(map[string]any{"chat_id": p.MXID.String(), "network": n.ID, "name": p.Name, "member_count": len(out), "members": out})
 }
 
 // ---------- messages ----------
 
 // isOwn reports whether a sender is the local user: the agent, or the user's
-// own account ghost (messages they typed on their phone).
-func (t *Tools) isOwn(ctx context.Context) func(id.UserID) bool {
-	user, _ := t.user(ctx)
+// own account ghost (messages they typed in the app themselves).
+func (t *Tools) isOwn(ctx context.Context, n *Net) func(id.UserID) bool {
+	user, _ := n.user(ctx)
 	return func(sender id.UserID) bool {
-		if sender == t.mc.UserMXID {
+		if sender == n.MC.UserMXID {
 			return true
 		}
-		ghostID, ok := t.mc.ParseGhostMXID(sender)
+		ghostID, ok := n.MC.ParseGhostMXID(sender)
 		if !ok || user == nil {
 			return false
 		}
@@ -412,15 +475,15 @@ func (t *Tools) isOwn(ctx context.Context) func(id.UserID) bool {
 	}
 }
 
-func (t *Tools) senderName(ctx context.Context, sender id.UserID) string {
-	if sender == t.mc.UserMXID {
+func (t *Tools) senderName(ctx context.Context, n *Net, sender id.UserID) string {
+	if sender == n.MC.UserMXID {
 		return "me (via agent)"
 	}
-	if uid, ok := t.mc.ParseGhostMXID(sender); ok {
-		if t.isOwn(ctx)(sender) {
+	if uid, ok := n.MC.ParseGhostMXID(sender); ok {
+		if t.isOwn(ctx, n)(sender) {
 			return "me"
 		}
-		if g, err := t.br.GetGhostByID(ctx, uid); err == nil && g != nil && g.Name != "" {
+		if g, err := n.Bridge.GetGhostByID(ctx, uid); err == nil && g != nil && g.Name != "" {
 			return g.Name
 		}
 		return string(uid)
@@ -428,7 +491,7 @@ func (t *Tools) senderName(ctx context.Context, sender id.UserID) string {
 	return sender.String()
 }
 
-func (t *Tools) formatMessage(ctx context.Context, e *event.Event) map[string]any {
+func (t *Tools) formatMessage(ctx context.Context, n *Net, e *event.Event) map[string]any {
 	m, ok := e.Content.Parsed.(*event.MessageEventContent)
 	if !ok {
 		return nil
@@ -436,7 +499,8 @@ func (t *Tools) formatMessage(ctx context.Context, e *event.Event) map[string]an
 	item := map[string]any{
 		"message_id": e.ID.String(),
 		"chat_id":    e.RoomID.String(),
-		"from":       t.senderName(ctx, e.Sender),
+		"network":    n.ID,
+		"from":       t.senderName(ctx, n, e.Sender),
 		"at":         time.UnixMilli(e.Timestamp).Format(time.RFC3339),
 		"text":       m.Body,
 	}
@@ -459,17 +523,20 @@ func (t *Tools) formatMessage(ctx context.Context, e *event.Event) map[string]an
 }
 
 func (t *Tools) messagesRead(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	roomID := id.RoomID(req.GetString("chat_id", ""))
+	n, p, err := t.portal(ctx, req.GetString("chat_id", ""))
+	if err != nil {
+		return errResult("%v", err)
+	}
 	limit := req.GetInt("limit", 20)
 	var before time.Time
 	if b := req.GetString("before", ""); b != "" {
-		anchor, err := t.mc.Store.GetEvent(ctx, id.EventID(b))
+		anchor, err := n.MC.Store.GetEvent(ctx, id.EventID(b))
 		if err != nil || anchor == nil {
 			return errResult("unknown before message_id %s", b)
 		}
 		before = time.UnixMilli(anchor.Timestamp)
 	}
-	evts, err := t.mc.Store.RecentEvents(ctx, roomID, []string{event.EventMessage.Type, event.EventReaction.Type}, limit*3, before)
+	evts, err := n.MC.Store.RecentEvents(ctx, p.MXID, []string{event.EventMessage.Type, event.EventReaction.Type}, limit*3, before)
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +545,7 @@ func (t *Tools) messagesRead(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	for _, e := range evts {
 		if e.Type.Type == event.EventReaction.Type {
 			if r, ok := e.Content.Parsed.(*event.ReactionEventContent); ok {
-				reactions[r.RelatesTo.EventID] = append(reactions[r.RelatesTo.EventID], r.RelatesTo.Key+" "+t.senderName(ctx, e.Sender))
+				reactions[r.RelatesTo.EventID] = append(reactions[r.RelatesTo.EventID], r.RelatesTo.Key+" "+t.senderName(ctx, n, e.Sender))
 			}
 		} else if len(msgs) < limit {
 			msgs = append(msgs, e)
@@ -486,11 +553,12 @@ func (t *Tools) messagesRead(ctx context.Context, req mcp.CallToolRequest) (*mcp
 	}
 	var out []map[string]any
 	for i := len(msgs) - 1; i >= 0; i-- {
-		item := t.formatMessage(ctx, msgs[i])
+		item := t.formatMessage(ctx, n, msgs[i])
 		if item == nil {
 			continue
 		}
 		delete(item, "chat_id")
+		delete(item, "network")
 		if rs := reactions[msgs[i].ID]; len(rs) > 0 {
 			item["reactions"] = rs
 		}
@@ -503,41 +571,56 @@ func (t *Tools) messagesRead(ctx context.Context, req mcp.CallToolRequest) (*mcp
 }
 
 func (t *Tools) messagesSearch(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	evts, err := t.mc.Store.SearchMessages(ctx, req.GetString("query", ""), id.RoomID(req.GetString("chat_id", "")), req.GetInt("limit", 20))
-	if err != nil {
-		return nil, err
+	query, limit, netID := req.GetString("query", ""), req.GetInt("limit", 20), req.GetString("network", "")
+	chat := id.RoomID(req.GetString("chat_id", ""))
+	type hit struct {
+		item map[string]any
+		ts   int64
 	}
-	var out []map[string]any
-	for _, e := range evts {
-		if item := t.formatMessage(ctx, e); item != nil {
-			out = append(out, item)
+	var hits []hit
+	for _, n := range t.nets {
+		if netID != "" && n.ID != netID {
+			continue
+		}
+		evts, err := n.MC.Store.SearchMessages(ctx, query, chat, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range evts {
+			if item := t.formatMessage(ctx, n, e); item != nil {
+				hits = append(hits, hit{item, e.Timestamp})
+			}
 		}
 	}
-	if len(out) == 0 {
+	sort.Slice(hits, func(i, j int) bool { return hits[i].ts > hits[j].ts })
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	if len(hits) == 0 {
 		return mcp.NewToolResultText("No messages match."), nil
+	}
+	out := make([]map[string]any, len(hits))
+	for i, h := range hits {
+		out[i] = h.item
 	}
 	return jsonResult(out)
 }
 
 // send runs the policy gate, then the send, then records the outcome.
-func (t *Tools) send(ctx context.Context, tool string, roomID id.RoomID, evtType event.Type, content any, policyText string, isReaction bool) (*mcp.CallToolResult, error) {
-	p, err := t.portal(ctx, roomID.String())
-	if err != nil {
-		return errResult("%v", err)
-	}
-	account := string(p.Receiver)
-	if account == "" {
-		if user, _ := t.user(ctx); user != nil {
+func (t *Tools) send(ctx context.Context, n *Net, p *bridgev2.Portal, tool string, evtType event.Type, content any, policyText string, isReaction bool) (*mcp.CallToolResult, error) {
+	login := string(p.Receiver)
+	if login == "" {
+		if user, _ := n.user(ctx); user != nil {
 			if ul := user.GetDefaultLogin(); ul != nil {
-				account = string(ul.ID)
+				login = string(ul.ID)
 			}
 		}
 	}
-	inbound, err := t.mc.Store.LastInbound(ctx, roomID, t.isOwn(ctx))
+	inbound, err := n.MC.Store.LastInbound(ctx, p.MXID, t.isOwn(ctx, n))
 	if err != nil {
 		return nil, err
 	}
-	r := policy.Request{Tool: tool, Account: account, ChatID: roomID.String(), Text: policyText, LastInbound: inbound, IsReaction: isReaction}
+	r := policy.Request{Tool: tool, Account: n.ID + ":" + login, ChatID: p.MXID.String(), Text: policyText, LastInbound: inbound, IsReaction: isReaction}
 
 	t.gate.Lock()
 	defer t.gate.Unlock()
@@ -549,50 +632,57 @@ func (t *Tools) send(ctx context.Context, tool string, roomID id.RoomID, evtType
 		_ = t.gate.Record(ctx, r, d, "blocked", "", "")
 		return errResult("blocked by policy [%s]: %s", d.Rule, d.Reason)
 	}
-	evtID, sendErr := t.mc.SendAsUser(ctx, roomID, evtType, content, sendTimeout)
+	evtID, sendErr := n.MC.SendAsUser(ctx, p.MXID, evtType, content, sendTimeout)
 	if sendErr != nil {
 		_ = t.gate.Record(ctx, r, d, "failed", evtID.String(), sendErr.Error())
 		return errResult("%v", sendErr)
 	}
 	_ = t.gate.Record(ctx, r, d, "sent", evtID.String(), "")
-	return jsonResult(map[string]any{"status": "sent", "message_id": evtID.String()})
+	return jsonResult(map[string]any{"status": "sent", "network": n.ID, "message_id": evtID.String()})
 }
 
 func (t *Tools) messagesSend(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	n, p, err := t.portal(ctx, req.GetString("chat_id", ""))
+	if err != nil {
+		return errResult("%v", err)
+	}
 	text := req.GetString("text", "")
-	return t.send(ctx, "messages_send", id.RoomID(req.GetString("chat_id", "")), event.EventMessage,
-		&event.MessageEventContent{MsgType: event.MsgText, Body: text}, text, false)
+	return t.send(ctx, n, p, "messages_send", event.EventMessage, &event.MessageEventContent{MsgType: event.MsgText, Body: text}, text, false)
 }
 
-func (t *Tools) target(ctx context.Context, messageID string) (*event.Event, error) {
-	evt, err := t.mc.Store.GetEvent(ctx, id.EventID(messageID))
+func (t *Tools) targetPortal(ctx context.Context, messageID string) (*Net, *bridgev2.Portal, *event.Event, error) {
+	n, evt, err := t.target(ctx, messageID)
 	if err != nil {
-		return nil, err
-	} else if evt == nil {
-		return nil, fmt.Errorf("unknown message_id %s", messageID)
+		return nil, nil, nil, err
 	}
-	return evt, nil
+	p, err := n.Bridge.GetPortalByMXID(ctx, evt.RoomID)
+	if err != nil {
+		return nil, nil, nil, err
+	} else if p == nil {
+		return nil, nil, nil, fmt.Errorf("the chat for this message no longer exists")
+	}
+	return n, p, evt, nil
 }
 
 func (t *Tools) messagesReply(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	orig, err := t.target(ctx, req.GetString("message_id", ""))
+	n, p, orig, err := t.targetPortal(ctx, req.GetString("message_id", ""))
 	if err != nil {
 		return errResult("%v", err)
 	}
 	text := req.GetString("text", "")
 	content := &event.MessageEventContent{MsgType: event.MsgText, Body: text}
 	content.RelatesTo = (&event.RelatesTo{}).SetReplyTo(orig.ID)
-	return t.send(ctx, "messages_reply", orig.RoomID, event.EventMessage, content, text, false)
+	return t.send(ctx, n, p, "messages_reply", event.EventMessage, content, text, false)
 }
 
 func (t *Tools) messagesReact(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	orig, err := t.target(ctx, req.GetString("message_id", ""))
+	n, p, orig, err := t.targetPortal(ctx, req.GetString("message_id", ""))
 	if err != nil {
 		return errResult("%v", err)
 	}
 	emoji := req.GetString("emoji", "")
 	content := &event.ReactionEventContent{RelatesTo: event.RelatesTo{Type: event.RelAnnotation, EventID: orig.ID, Key: emoji}}
-	return t.send(ctx, "messages_react", orig.RoomID, event.EventReaction, content, emoji, true)
+	return t.send(ctx, n, p, "messages_react", event.EventReaction, content, emoji, true)
 }
 
 // ---------- media ----------
@@ -600,7 +690,7 @@ func (t *Tools) messagesReact(ctx context.Context, req mcp.CallToolRequest) (*mc
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 func (t *Tools) mediaDownload(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	evt, err := t.target(ctx, req.GetString("message_id", ""))
+	n, evt, err := t.target(ctx, req.GetString("message_id", ""))
 	if err != nil {
 		return errResult("%v", err)
 	}
@@ -612,11 +702,11 @@ func (t *Tools) mediaDownload(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err != nil {
 		return errResult("bad media reference: %v", err)
 	}
-	path, fileName, mimeType, err := t.mc.Store.GetMedia(ctx, parsed.FileID)
+	path, fileName, mimeType, err := n.MC.Store.GetMedia(ctx, parsed.FileID)
 	if err != nil {
 		return errResult("media not stored locally: %v", err)
 	}
-	data, err := t.mc.Store.ReadMediaFile(path)
+	data, err := n.MC.Store.ReadMediaFile(path)
 	if err != nil {
 		return errResult("could not read media: %v", err)
 	}
@@ -632,7 +722,11 @@ func (t *Tools) mediaDownload(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err = os.MkdirAll(t.exportDir, 0o700); err != nil {
 		return nil, err
 	}
-	out := filepath.Join(t.exportDir, parsed.FileID[:8]+"-"+unsafeName.ReplaceAllString(filepath.Base(fileName), "_"))
+	prefix := parsed.FileID
+	if len(prefix) > 8 {
+		prefix = prefix[:8]
+	}
+	out := filepath.Join(t.exportDir, prefix+"-"+unsafeName.ReplaceAllString(filepath.Base(fileName), "_"))
 	if err = os.WriteFile(out, data, 0o600); err != nil {
 		return nil, err
 	}
@@ -640,9 +734,11 @@ func (t *Tools) mediaDownload(ctx context.Context, req mcp.CallToolRequest) (*mc
 }
 
 func (t *Tools) mediaSend(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	roomID := id.RoomID(req.GetString("chat_id", ""))
-	path := req.GetString("file_path", "")
-	caption := req.GetString("caption", "")
+	n, p, err := t.portal(ctx, req.GetString("chat_id", ""))
+	if err != nil {
+		return errResult("%v", err)
+	}
+	path, caption := req.GetString("file_path", ""), req.GetString("caption", "")
 	st, err := os.Stat(path)
 	if err != nil {
 		return errResult("cannot read file: %v", err)
@@ -670,7 +766,7 @@ func (t *Tools) mediaSend(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 		msgType = event.MsgAudio
 	}
 	name := filepath.Base(path)
-	uri, _, err := t.mc.BotIntent().UploadMedia(ctx, roomID, data, name, mimeType)
+	uri, _, err := n.MC.BotIntent().UploadMedia(ctx, p.MXID, data, name, mimeType)
 	if err != nil {
 		return nil, err
 	}
@@ -683,23 +779,25 @@ func (t *Tools) mediaSend(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 		Info: &event.FileInfo{MimeType: mimeType, Size: len(data)},
 	}
 	sum := sha256.Sum256(data)
-	return t.send(ctx, "media_send", roomID, event.EventMessage, content, "file "+hex.EncodeToString(sum[:])+" "+caption, false)
+	return t.send(ctx, n, p, "media_send", event.EventMessage, content, "file "+hex.EncodeToString(sum[:])+" "+caption, false)
 }
 
 // ---------- safety ----------
 
 func (t *Tools) policyStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	user, err := t.user(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var out []policy.Status
-	for _, ul := range user.GetUserLogins() {
-		st, err := t.gate.Status(ctx, string(ul.ID))
+	for _, n := range t.nets {
+		user, err := n.user(ctx)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, st)
+		for _, ul := range user.GetUserLogins() {
+			st, err := t.gate.Status(ctx, n.ID+":"+string(ul.ID))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, st)
+		}
 	}
 	if len(out) == 0 {
 		return jsonResult(map[string]any{"sending_enabled": t.gate.Config().SendingEnabled, "accounts": "none linked"})

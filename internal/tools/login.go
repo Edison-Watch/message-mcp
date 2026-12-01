@@ -2,10 +2,17 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	qrcode "github.com/skip2/go-qrcode"
 
 	"maunium.net/go/mautrix/bridgev2"
 )
@@ -14,6 +21,7 @@ import (
 // bridgev2 models every network's login as steps (user input, cookies,
 // display-and-wait, complete); we expose the current step to the agent.
 type loginSession struct {
+	net     *Net
 	mu      sync.Mutex
 	proc    bridgev2.LoginProcess
 	step    *bridgev2.LoginStep
@@ -35,7 +43,7 @@ func (ls *loginSession) set(step *bridgev2.LoginStep, err error) {
 }
 
 // advance keeps calling Wait while the step is display-and-wait (for example
-// while the user types a pairing code on their phone). It runs on the
+// while the user scans a QR code or types a pairing code). It runs on the
 // bridge's background context, not the tool call's.
 func (ls *loginSession) advance(ctx context.Context) {
 	ls.mu.Lock()
@@ -101,8 +109,8 @@ func (ls *loginSession) submit(ctx, bg context.Context, values map[string]string
 }
 
 // describeStep turns a login step into something an agent can act on.
-func describeStep(step *bridgev2.LoginStep, err error, waiting bool) map[string]any {
-	out := map[string]any{}
+func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]any {
+	out := map[string]any{"network": netID}
 	if err != nil {
 		out["status"] = "failed"
 		out["error"] = err.Error()
@@ -113,27 +121,50 @@ func describeStep(step *bridgev2.LoginStep, err error, waiting bool) map[string]
 		return out
 	}
 	out["step"] = string(step.Type)
-	out["instructions"] = step.Instructions
+	if instr := fmt.Sprint(step.Instructions); instr != "" {
+		out["instructions"] = instr
+	}
 	switch step.Type {
 	case bridgev2.LoginStepTypeUserInput:
 		out["status"] = "needs_input"
 		var fields []map[string]any
 		for _, f := range step.UserInputParams.Fields {
-			fields = append(fields, map[string]any{"id": f.ID, "name": f.Name, "type": string(f.Type), "description": f.Description})
+			fields = append(fields, map[string]any{"id": f.ID, "name": fmt.Sprint(f.Name), "type": string(f.Type), "description": fmt.Sprint(f.Description)})
 		}
 		out["fields"] = fields
-		out["next"] = "call account_login_submit with values keyed by field id"
+		out["next"] = "ask the user for these values, then call account_login_submit with values keyed by field id"
 	case bridgev2.LoginStepTypeCookies:
 		out["status"] = "needs_cookies"
-		out["next"] = "call account_login_submit with the cookie values"
+		p := step.CookiesParams
+		out["site"] = p.URL
+		var fields []map[string]any
+		for _, f := range p.Fields {
+			var where []string
+			for _, src := range f.Sources {
+				w := string(src.Type) + " " + src.Name
+				if src.CookieDomain != "" {
+					w += " (domain " + src.CookieDomain + ")"
+				}
+				where = append(where, w)
+			}
+			fields = append(fields, map[string]any{"id": f.ID, "required": f.Required, "find_in": where})
+		}
+		out["fields"] = fields
+		out["next"] = "ask the user to log in to the site in their browser, open developer tools (Application/Storage > Cookies), " +
+			"copy each listed value, then call account_login_submit with values keyed by field id. Treat these values as passwords."
 	case bridgev2.LoginStepTypeDisplayAndWait:
 		out["status"] = "waiting_for_user"
 		p := step.DisplayAndWaitParams
 		out["display_type"] = string(p.Type)
-		out["display"] = p.Data
-		if p.Type == bridgev2.LoginDisplayTypeCode {
-			out["next"] = "show the code to the user; they enter it on their phone. Then call account_login_status."
-		} else {
+		switch p.Type {
+		case bridgev2.LoginDisplayTypeQR:
+			out["qr_data"] = p.Data
+			out["next"] = "show the QR image to the user to scan with the app on their phone, then call account_login_status"
+		case bridgev2.LoginDisplayTypeCode:
+			out["code"] = p.Data
+			out["next"] = "show the code to the user to enter in the app on their phone, then call account_login_status"
+		default:
+			out["display"] = p.Data
 			out["next"] = "show this to the user, then call account_login_status"
 		}
 	case bridgev2.LoginStepTypeComplete:
@@ -146,7 +177,34 @@ func describeStep(step *bridgev2.LoginStep, err error, waiting bool) map[string]
 		}
 	default:
 		out["status"] = "unsupported_step"
+		out["next"] = "this login step (" + string(step.Type) + ") needs a browser; try another flow"
 	}
-	_ = waiting
 	return out
+}
+
+// stepResult renders a step as JSON, plus a scannable PNG for QR steps
+// (also saved to exportDir, since not every client shows images).
+func stepResult(netID string, step *bridgev2.LoginStep, err error, exportDir string) (*mcp.CallToolResult, error) {
+	desc := describeStep(netID, step, err)
+	var img []byte
+	if err == nil && step != nil && step.Type == bridgev2.LoginStepTypeDisplayAndWait &&
+		step.DisplayAndWaitParams.Type == bridgev2.LoginDisplayTypeQR && step.DisplayAndWaitParams.Data != "" {
+		if png, qerr := qrcode.Encode(step.DisplayAndWaitParams.Data, qrcode.Medium, 512); qerr == nil {
+			img = png
+			if os.MkdirAll(exportDir, 0o700) == nil {
+				path := filepath.Join(exportDir, netID+"-login-qr.png")
+				if os.WriteFile(path, png, 0o600) == nil {
+					desc["qr_image_path"] = path
+				}
+			}
+		}
+	}
+	text, jerr := json.MarshalIndent(desc, "", "  ")
+	if jerr != nil {
+		return nil, jerr
+	}
+	if img == nil {
+		return mcp.NewToolResultText(string(text)), nil
+	}
+	return mcp.NewToolResultImage(string(text), base64.StdEncoding.EncodeToString(img), "image/png"), nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -235,7 +236,7 @@ func (c *Connector) sendAsUser(ctx context.Context, roomID id.RoomID, evtType ev
 		Timestamp: time.Now().UnixMilli(),
 		Content:   event.Content{Parsed: content},
 	}
-	raw, err := evt.Content.MarshalJSON()
+	raw, err := json.Marshal(&evt.Content)
 	if err != nil {
 		return "", err
 	}

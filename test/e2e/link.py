@@ -5,7 +5,7 @@ def out(*a): print(*a, flush=True)
 async def main():
     binary, data, phone = sys.argv[1:4]
     async with Client(StdioTransport(command=binary, args=["--data-dir", data], env=dict(os.environ)), timeout=120) as c:
-        r = json.loads((await c.call_tool("account_login_start", {"flow": "phone"})).content[0].text)
+        r = json.loads((await c.call_tool("account_login_start", {"network": "whatsapp", "flow": "phone"})).content[0].text)
         out("start ->", json.dumps(r))
         field = r["fields"][0]["id"]
         r = json.loads((await c.call_tool("account_login_submit", {"values": {field: phone}})).content[0].text)

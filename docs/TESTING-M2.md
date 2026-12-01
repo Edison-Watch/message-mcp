@@ -1,0 +1,29 @@
+# M2 testing checklist (run on your own machine)
+
+The sandbox this was built in can't reach most networks, so M2 was verified up to the first login
+step of every network. Each network still needs a live test: link, read, send, react.
+
+Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `networks_list` and
+`account_login_start` for each network. Use test accounts where you can.
+
+| Network | Login flow (default first) | What you'll be asked for | Verified here |
+|---|---|---|---|
+| WhatsApp | `qr`, `phone` | QR scan, or a pairing code typed on the phone | ✅ full round trip |
+| Telegram | `phone`, `qr`, `bot`, `manual` | phone number, then the code from Telegram, then 2FA password. Needs API ID/hash | first step ✅ |
+| Signal (signal build) | QR | scan in Signal > Settings > Linked devices | starts ✅; QR blocked by sandbox network |
+| Google Messages | `google` | Google cookies (`SAPISID`, `OSID`, ...) from messages.google.com | first step ✅ |
+| Instagram | `android`, `instagram`, `instagram-password` | username + password (or cookies) | first step ✅ |
+| Messenger | `facebook`, `messenger`, `messenger-lite`, ... | cookies `xs`, `c_user`, `datr` | first step ✅ |
+| LinkedIn | `cookies`, `password` | request headers from linkedin.com (`Cookie`, `X-LI-Track`, ...) | first step ✅ |
+| Slack | `email`, `token`, `app` | email, then the code Slack sends | first step ✅ |
+| X DMs | `cookies`, `password`, `google`, `apple` | cookies `ct0`, `auth_token` | first step ✅ |
+
+For each network, check:
+
+1. `account_login_start` → finish the steps → `accounts_list` shows it `CONNECTED`.
+2. Someone messages you → `chats_list` shows the chat with the right `network` → `messages_read` shows it.
+3. `messages_reply` and `messages_react` arrive on the other side.
+4. `media_send` an image; send yourself an image and `media_download` it.
+5. Restart the client: the account reconnects without logging in again.
+
+Report anything odd with the tail of `message-mcp.log` from the data directory.
