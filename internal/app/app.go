@@ -1,0 +1,93 @@
+// Package app assembles network bridges; shared by the binary and the tests.
+package app
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"text/template"
+
+	"github.com/rs/zerolog"
+	"go.mau.fi/util/dbutil"
+	"gopkg.in/yaml.v3"
+
+	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/bridgeconfig"
+	"maunium.net/go/mautrix/bridgev2/commands"
+	"maunium.net/go/mautrix/bridgev2/matrix/mxmain"
+	"maunium.net/go/mautrix/bridgev2/networkid"
+
+	"github.com/Edison-Watch/message-mcp/internal/mcpbridge"
+	"github.com/Edison-Watch/message-mcp/internal/networks"
+	"github.com/Edison-Watch/message-mcp/internal/secure"
+	"github.com/Edison-Watch/message-mcp/internal/tools"
+)
+
+// loadConfig builds the same default config the stock bridge generates
+// (network example + mautrix base example), then applies our overrides.
+func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.Config, error) {
+	example, data, _ := net.GetConfig()
+	if def.PatchExample != nil {
+		example = def.PatchExample(example)
+	}
+	var buf strings.Builder
+	buf.WriteString("network:\n")
+	for _, line := range strings.Split(example, "\n") {
+		buf.WriteString("    " + line + "\n")
+	}
+	tpl, err := template.New("base").Delims("$<<", ">>").Parse(mxmain.MatrixExampleConfigBase)
+	if err != nil {
+		return nil, err
+	}
+	if err = tpl.Execute(&buf, net.GetName()); err != nil {
+		return nil, err
+	}
+	var cfg bridgeconfig.Config
+	if err = yaml.Unmarshal([]byte(buf.String()), &cfg); err != nil {
+		return nil, err
+	}
+	if data != nil {
+		if err = cfg.Network.Decode(data); err != nil {
+			return nil, err
+		}
+	}
+	cfg.Bridge.Backfill = cfg.Backfill
+	all := &bridgeconfig.Permissions{SendEvents: true, Commands: true, Login: true, Admin: true}
+	cfg.Bridge.Permissions = bridgeconfig.PermissionConfig{"*": all}
+	cfg.Bridge.BridgeNotices = false
+	cfg.Bridge.BridgeStatusNotices = "none"
+	cfg.Bridge.CleanupUnknownRooms = false
+	return &cfg, nil
+}
+
+func OpenDB(path string, log zerolog.Logger) (*dbutil.Database, error) {
+	db, err := dbutil.NewWithDialect("file:"+path+"?_txlock=immediate", "sqlite3-fk-wal")
+	if err != nil {
+		return nil, err
+	}
+	db.Log = dbutil.ZeroLogger(log)
+	return db, nil
+}
+
+// StartNetwork builds and starts one bridge. Errors are returned, not fatal:
+// one broken network must not take the others down.
+func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *secure.Box, log zerolog.Logger) (*tools.Net, error) {
+	nlog := log.With().Str("network", def.ID).Logger()
+	db, err := OpenDB(filepath.Join(dataDir, def.ID+".db"), nlog.With().Str("component", "db").Logger())
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	conn := def.New()
+	cfg, err := LoadConfig(def, conn)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	mc := mcpbridge.New(mcpbridge.NewStore(db.RawDB, box), def.Server,
+		filepath.Join(dataDir, "media", def.ID), nlog.With().Str("component", "mcpbridge").Logger())
+	br := bridgev2.NewBridge(networkid.BridgeID(def.ID), db, nlog, &cfg.Bridge, mc, conn, commands.NewProcessor)
+	if err = br.Start(ctx); err != nil {
+		return nil, err
+	}
+	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, Bridge: br, MC: mc}, nil
+}

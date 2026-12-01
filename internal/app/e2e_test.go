@@ -1,0 +1,397 @@
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/rs/zerolog"
+
+	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/networkid"
+
+	"github.com/Edison-Watch/message-mcp/internal/app"
+	"github.com/Edison-Watch/message-mcp/internal/fakenet"
+	"github.com/Edison-Watch/message-mcp/internal/networks"
+	"github.com/Edison-Watch/message-mcp/internal/policy"
+	"github.com/Edison-Watch/message-mcp/internal/secure"
+	"github.com/Edison-Watch/message-mcp/internal/tools"
+)
+
+type harness struct {
+	t     *testing.T
+	ctx   context.Context
+	mcp   *client.Client
+	fakes map[string]*fakenet.Connector
+	nets  map[string]*tools.Net
+	dir   string
+}
+
+func setup(t *testing.T, gateCfg policy.Config) *harness {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	dir := t.TempDir()
+	box, _ := secure.New(bytes.Repeat([]byte{9}, 32), "test")
+	log := zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel)
+
+	h := &harness{t: t, ctx: ctx, dir: dir, fakes: map[string]*fakenet.Connector{}, nets: map[string]*tools.Net{}}
+	var nets []*tools.Net
+	for _, id := range []string{"alpha", "beta"} {
+		fake := fakenet.New(id, strings.ToUpper(id[:1])+id[1:])
+		def := networks.Def{ID: id, Name: fake.Name, Server: id + ".mcp.local", New: func() bridgev2.NetworkConnector { return fake }}
+		n, err := app.StartNetwork(ctx, def, dir, box, log)
+		if err != nil {
+			t.Fatalf("start %s: %v", id, err)
+		}
+		t.Cleanup(func() { n.Bridge.StopWithTimeout(2 * time.Second) })
+		h.fakes[id], h.nets[id] = fake, n
+		nets = append(nets, n)
+	}
+	pdb, err := sql.Open("sqlite3", "file:"+filepath.Join(dir, "policy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := policy.New(ctx, pdb, gateCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := server.NewMCPServer("test", "0", server.WithToolCapabilities(false))
+	tools.New(nets, gate, filepath.Join(dir, "exports")).Register(s)
+	c, err := client.NewInProcessClient(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	init := mcp.InitializeRequest{}
+	init.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	init.Params.ClientInfo = mcp.Implementation{Name: "e2e", Version: "0"}
+	if _, err = c.Initialize(ctx, init); err != nil {
+		t.Fatal(err)
+	}
+	h.mcp = c
+	return h
+}
+
+// call invokes a tool and returns its text and whether it was an error.
+func (h *harness) call(name string, args map[string]any) (string, bool) {
+	h.t.Helper()
+	req := mcp.CallToolRequest{}
+	req.Params.Name = name
+	req.Params.Arguments = args
+	res, err := h.mcp.CallTool(h.ctx, req)
+	if err != nil {
+		h.t.Fatalf("%s: %v", name, err)
+	}
+	text := ""
+	if len(res.Content) > 0 {
+		if tc, ok := res.Content[0].(mcp.TextContent); ok {
+			text = tc.Text
+		}
+	}
+	return text, res.IsError
+}
+
+func (h *harness) ok(name string, args map[string]any) string {
+	h.t.Helper()
+	text, isErr := h.call(name, args)
+	if isErr {
+		h.t.Fatalf("%s(%v) failed: %s", name, args, text)
+	}
+	return text
+}
+
+func decode[T any](t *testing.T, text string) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal([]byte(text), &v); err != nil {
+		t.Fatalf("decode %q: %v", text, err)
+	}
+	return v
+}
+
+// eventually polls until fn returns true; remote events are processed asynchronously.
+func eventually(t *testing.T, what string, fn func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if fn() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func (h *harness) link(network, user string) *bridgev2.UserLogin {
+	h.t.Helper()
+	step := decode[map[string]any](h.t, h.ok("account_login_start", map[string]any{"network": network}))
+	if step["status"] != "needs_input" {
+		h.t.Fatalf("login start: %v", step)
+	}
+	done := decode[map[string]any](h.t, h.ok("account_login_submit", map[string]any{"values": map[string]any{"username": user}}))
+	if done["status"] != "complete" {
+		h.t.Fatalf("login submit: %v", done)
+	}
+	ul, err := h.nets[network].Bridge.GetExistingUserLoginByID(h.ctx, networkid.UserLoginID(user))
+	if err != nil || ul == nil {
+		h.t.Fatalf("login not stored: %v", err)
+	}
+	return ul
+}
+
+type chat struct {
+	ID, Network, Name, Type string
+}
+
+func (h *harness) chats() []chat {
+	text, _ := h.call("chats_list", map[string]any{})
+	if !strings.HasPrefix(text, "[") {
+		return nil
+	}
+	var raw []map[string]string
+	_ = json.Unmarshal([]byte(text), &raw)
+	var out []chat
+	for _, r := range raw {
+		out = append(out, chat{r["chat_id"], r["network"], r["name"], r["type"]})
+	}
+	return out
+}
+
+func (h *harness) chatOn(network, name string) chat {
+	h.t.Helper()
+	var found chat
+	eventually(h.t, "chat "+name+" on "+network, func() bool {
+		for _, c := range h.chats() {
+			if c.Network == network && c.Name == name {
+				found = c
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func TestEndToEndAcrossTwoNetworks(t *testing.T) {
+	cfg := policy.DefaultConfig()
+	cfg.SendingEnabled = true
+	h := setup(t, cfg)
+
+	// Networks and login, entirely through MCP tools.
+	nets := decode[[]map[string]any](t, h.ok("networks_list", nil))
+	if len(nets) != 2 {
+		t.Fatalf("networks_list: %v", nets)
+	}
+	alpha := h.link("alpha", "me-alpha")
+	beta := h.link("beta", "me-beta")
+	eventually(t, "both accounts connected", func() bool {
+		accts := decode[[]map[string]string](t, h.ok("accounts_list", nil))
+		return len(accts) == 2 && accts[0]["state"] == "CONNECTED" && accts[1]["state"] == "CONNECTED"
+	})
+
+	// Incoming text on alpha, incoming image on beta.
+	photo := []byte("\x89PNG\r\n\x1a\nfake-image-bytes")
+	h.fakes["alpha"].Receive(alpha, "c1", "friend", "Friend Alpha", "hello from alpha", nil, false)
+	h.fakes["beta"].Receive(beta, "c2", "pal", "Pal Beta", "look at this", photo, false)
+	ca := h.chatOn("alpha", "Chat c1")
+	cb := h.chatOn("beta", "Chat c2")
+
+	// Read routes to the right network and names the sender.
+	var msgs []map[string]any
+	eventually(t, "message on alpha", func() bool {
+		text, _ := h.call("messages_read", map[string]any{"chat_id": ca.ID})
+		if !strings.HasPrefix(text, "[") {
+			return false
+		}
+		msgs = decode[[]map[string]any](t, text)
+		return len(msgs) == 1
+	})
+	if msgs[0]["text"] != "hello from alpha" || msgs[0]["from"] != "Friend Alpha" {
+		t.Fatalf("unexpected message: %v", msgs[0])
+	}
+	incoming := msgs[0]["message_id"].(string)
+
+	// Search spans networks.
+	hits := decode[[]map[string]any](t, h.ok("messages_search", map[string]any{"query": "HELLO"}))
+	if len(hits) != 1 || hits[0]["network"] != "alpha" {
+		t.Fatalf("search: %v", hits)
+	}
+
+	// Reply and react arrive at the network with the right targets.
+	h.ok("messages_reply", map[string]any{"message_id": incoming, "text": "hi back"})
+	h.ok("messages_react", map[string]any{"message_id": incoming, "emoji": "👍"})
+	sent := h.fakes["alpha"].Sent()
+	if len(sent) != 2 || sent[0].Text != "hi back" || !strings.HasPrefix(sent[0].ReplyTo, "in-") ||
+		sent[1].Reaction != "👍" || sent[1].Target != sent[0].ReplyTo {
+		t.Fatalf("alpha received: %+v", sent)
+	}
+	if len(h.fakes["beta"].Sent()) != 0 {
+		t.Fatal("beta received alpha's messages")
+	}
+	readBack := decode[[]map[string]any](t, h.ok("messages_read", map[string]any{"chat_id": ca.ID}))
+	if len(readBack) != 2 || readBack[1]["from"] != "me (via agent)" || readBack[0]["reactions"] == nil {
+		t.Fatalf("read back after reply/react: %v", readBack)
+	}
+
+	// Media in: download the image received on beta, bytes intact.
+	var imgMsg string
+	eventually(t, "image on beta", func() bool {
+		text, _ := h.call("messages_read", map[string]any{"chat_id": cb.ID})
+		if !strings.HasPrefix(text, "[") {
+			return false
+		}
+		m := decode[[]map[string]any](t, text)
+		if len(m) == 1 && m[0]["has_media"] == true {
+			imgMsg = m[0]["message_id"].(string)
+			return true
+		}
+		return false
+	})
+	dl := decode[map[string]any](t, h.ok("media_download", map[string]any{"message_id": imgMsg}))
+	if got, _ := os.ReadFile(dl["path"].(string)); !bytes.Equal(got, photo) {
+		t.Fatalf("downloaded media differs: %q", got)
+	}
+
+	// Media out: a local file reaches the network intact.
+	doc := filepath.Join(h.dir, "notes.txt")
+	_ = os.WriteFile(doc, []byte("meeting notes"), 0o600)
+	h.ok("media_send", map[string]any{"chat_id": cb.ID, "file_path": doc, "caption": "here you go"})
+	bs := h.fakes["beta"].Sent()
+	if len(bs) != 1 || string(bs[0].Media) != "meeting notes" || bs[0].FileName != "notes.txt" {
+		t.Fatalf("beta received: %+v", bs)
+	}
+
+	// Reply-first: a chat with only our own message can't be messaged by the agent.
+	h.fakes["alpha"].Receive(alpha, "c3", "me-alpha", "", "note to self", nil, true)
+	c3 := h.chatOn("alpha", "Chat c3")
+	info := decode[map[string]any](t, h.ok("chat_info", map[string]any{"chat_id": c3.ID}))
+	if info["agent_can_reply"] != false {
+		t.Fatalf("chat_info for own-only chat: %v", info)
+	}
+	text, isErr := h.call("messages_send", map[string]any{"chat_id": c3.ID, "text": "cold open"})
+	if !isErr || !strings.Contains(text, "reply_first") {
+		t.Fatalf("want reply_first block, got %v %s", isErr, text)
+	}
+
+	// Rate cap: new accounts get 10/hour; 2 alpha sends so far.
+	for i := 0; i < 8; i++ {
+		h.ok("messages_send", map[string]any{"chat_id": ca.ID, "text": "update " + strings.Repeat("x", i+1)})
+	}
+	text, isErr = h.call("messages_send", map[string]any{"chat_id": ca.ID, "text": "one too many"})
+	if !isErr || !strings.Contains(text, "rate_cap_hour") {
+		t.Fatalf("want hour cap, got %v %s", isErr, text)
+	}
+	// Caps are per account: beta still has budget.
+	h.ok("messages_send", map[string]any{"chat_id": cb.ID, "text": "beta is fine"})
+
+	// The audit log saw all of it.
+	audit := decode[[]map[string]any](t, h.ok("audit_log", map[string]any{"limit": 50}))
+	counts := map[string]int{}
+	for _, e := range audit {
+		counts[e["outcome"].(string)]++
+	}
+	if counts["blocked"] != 2 || counts["sent"] != 12 {
+		t.Fatalf("audit outcomes: %v", counts)
+	}
+
+	// Logout removes just that account.
+	h.ok("account_logout", map[string]any{"network": "alpha", "login_id": "me-alpha"})
+	accts := decode[[]map[string]string](t, h.ok("accounts_list", nil))
+	if len(accts) != 1 || accts[0]["network"] != "beta" {
+		t.Fatalf("after logout: %v", accts)
+	}
+}
+
+func TestKillSwitchBlocksEverySendType(t *testing.T) {
+	cfg := policy.DefaultConfig()
+	cfg.SendingEnabled = false
+	h := setup(t, cfg)
+	alpha := h.link("alpha", "me")
+	h.fakes["alpha"].Receive(alpha, "c1", "friend", "Friend", "hi", nil, false)
+	c := h.chatOn("alpha", "Chat c1")
+	var mid string
+	eventually(t, "message", func() bool {
+		text, _ := h.call("messages_read", map[string]any{"chat_id": c.ID})
+		if strings.HasPrefix(text, "[") {
+			mid = decode[[]map[string]any](t, text)[0]["message_id"].(string)
+			return true
+		}
+		return false
+	})
+	doc := filepath.Join(h.dir, "f.txt")
+	_ = os.WriteFile(doc, []byte("x"), 0o600)
+	for name, args := range map[string]map[string]any{
+		"messages_send":  {"chat_id": c.ID, "text": "x"},
+		"messages_reply": {"message_id": mid, "text": "x"},
+		"messages_react": {"message_id": mid, "emoji": "👍"},
+		"media_send":     {"chat_id": c.ID, "file_path": doc},
+	} {
+		text, isErr := h.call(name, args)
+		if !isErr || !strings.Contains(text, "kill_switch") {
+			t.Errorf("%s: want kill_switch block, got %v %s", name, isErr, text)
+		}
+	}
+	if s := h.fakes["alpha"].Sent(); len(s) != 0 {
+		t.Fatalf("network received %d sends with sending disabled", len(s))
+	}
+}
+
+func TestUnknownIDsAreRejectedCleanly(t *testing.T) {
+	h := setup(t, policy.DefaultConfig())
+	for name, args := range map[string]map[string]any{
+		"messages_read":       {"chat_id": "!nope:alpha.mcp.local"},
+		"messages_send":       {"chat_id": "!nope:alpha.mcp.local", "text": "x"},
+		"messages_reply":      {"message_id": "$nope:alpha.mcp.local", "text": "x"},
+		"media_download":      {"message_id": "$nope:alpha.mcp.local"},
+		"chat_info":           {"chat_id": "!nope:alpha.mcp.local"},
+		"account_login_start": {"network": "nope"},
+	} {
+		text, isErr := h.call(name, args)
+		if !isErr || !strings.Contains(text, "unknown") {
+			t.Errorf("%s: want a clean 'unknown' error, got %v %q", name, isErr, text)
+		}
+	}
+}
+
+func TestConcurrentSendsCannotBeatTheRateCap(t *testing.T) {
+	cfg := policy.DefaultConfig()
+	cfg.SendingEnabled = true
+	h := setup(t, cfg)
+	alpha := h.link("alpha", "me")
+	h.fakes["alpha"].Receive(alpha, "c1", "friend", "Friend", "hi", nil, false)
+	c := h.chatOn("alpha", "Chat c1")
+	eventually(t, "inbound message", func() bool {
+		text, _ := h.call("messages_read", map[string]any{"chat_id": c.ID})
+		return strings.HasPrefix(text, "[")
+	})
+	const attempts = 20
+	results := make(chan bool, attempts)
+	for i := 0; i < attempts; i++ {
+		go func(i int) {
+			_, isErr := h.call("messages_send", map[string]any{"chat_id": c.ID, "text": "parallel " + strings.Repeat("y", i+1)})
+			results <- !isErr
+		}(i)
+	}
+	sent := 0
+	for i := 0; i < attempts; i++ {
+		if <-results {
+			sent++
+		}
+	}
+	if sent != cfg.NewHourCap || len(h.fakes["alpha"].Sent()) != cfg.NewHourCap {
+		t.Fatalf("want exactly %d sends to get through, tool said %d, network got %d", cfg.NewHourCap, sent, len(h.fakes["alpha"].Sent()))
+	}
+}

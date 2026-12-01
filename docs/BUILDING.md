@@ -63,3 +63,26 @@ Set `MESSAGE_MCP_SENDING=off` to disable all sending.
 Go ignores `replace` directives in dependencies, so go.mod copies two from the bridges:
 `slack-go/slack` → `beeper/slackgo` (mautrix-slack) and `imroc/req/v3` → `beeper/req/v3`
 (mautrix-meta). Re-check them when bumping the bridges.
+
+## Tests
+
+```bash
+CGO_ENABLED=1 go test -race -tags goolm ./...
+```
+
+`internal/app/e2e_test.go` runs the real bridge framework, MCP connector, policy gate and tools
+against two fake in-memory networks (`internal/fakenet`) through an in-process MCP client:
+login, read, search, reply, react, media in and out, reply-first, rate caps (including 20
+concurrent sends against a cap of 10), the kill switch on every send type, unknown IDs, logout.
+No accounts or network access needed.
+
+## Cross-compiling
+
+Windows builds from Linux with Zig as the C compiler (`pip install ziglang`):
+
+```bash
+CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="python -m ziglang cc -target x86_64-windows-gnu" go build -tags goolm -o message-mcp.exe ./cmd/message-mcp
+```
+
+macOS binaries compile but must be linked on macOS (or a macOS CI runner): cgo on darwin links
+Apple's CoreFoundation and Security frameworks, which only ship in the macOS SDK.

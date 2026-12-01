@@ -101,8 +101,9 @@ func (c *Connector) GhostIntent(userID networkid.UserID) bridgev2.MatrixAPI {
 // NewUserIntent would set up double puppeting. There is no homeserver to
 // puppet, so the bridge falls back to sending the user's own messages via
 // their ghost.
+// Returning no intent (and no error) is how bridgev2 represents "not set up".
 func (c *Connector) NewUserIntent(ctx context.Context, userID id.UserID, accessToken string) (bridgev2.MatrixAPI, string, error) {
-	return nil, "", errors.New("double puppeting is not available without Matrix")
+	return nil, accessToken, nil
 }
 
 func (c *Connector) SendBridgeStatus(ctx context.Context, state *status.BridgeState) error {
