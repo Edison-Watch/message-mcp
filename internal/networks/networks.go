@@ -10,7 +10,6 @@ import (
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
 	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
 	slack "go.mau.fi/mautrix-slack/pkg/connector"
-	telegram "go.mau.fi/mautrix-telegram/pkg/connector"
 	twitter "go.mau.fi/mautrix-twitter/pkg/connector"
 	whatsapp "go.mau.fi/mautrix-whatsapp/pkg/connector"
 	"maunium.net/go/mautrix/bridgev2"
@@ -34,7 +33,7 @@ var registry = []Def{
 	{ID: "whatsapp", Name: "WhatsApp", New: func() bridgev2.NetworkConnector { return &whatsapp.WhatsAppConnector{} },
 		Server: "mcp.local", // kept from M0/M1 so existing installs keep their chat IDs
 		Note:   "login by pairing code (flow \"phone\") or QR"},
-	{ID: "telegram", Name: "Telegram", New: func() bridgev2.NetworkConnector { return &telegram.TelegramConnector{} },
+	{ID: "telegram", Name: "Telegram", New: nil, // filled in by networks_telegram.go unless built with -tags notelegram
 		PatchExample: telegramCredentials,
 		Note:         "login by phone number, then the code Telegram sends, then 2FA password if set"},
 	{ID: "signal", Name: "Signal", New: nil, // filled in by networks_signal.go when built with -tags signal

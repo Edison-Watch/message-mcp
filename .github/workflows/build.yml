@@ -40,18 +40,25 @@ jobs:
           CC: ${{ matrix.cc }}
         run: |
           if [ -z "$CC" ]; then unset CC; fi
-          scripts/build.sh "${{ matrix.goos }}" "${{ matrix.goarch }}" "${{ inputs.version }}" dist
-      - name: Smoke test (binary starts and lists networks)
+          for variant in full lite; do
+            scripts/build.sh "${{ matrix.goos }}" "${{ matrix.goarch }}" "${{ inputs.version }}" dist "$variant"
+          done
+      - name: Smoke test (both variants start; only full has Telegram)
         if: matrix.smoke
         run: |
-          mkdir -p smoke
-          if [ "${{ matrix.goos }}" = windows ]; then
-            7z x -osmoke dist/*.zip >/dev/null
-            ./smoke/message-mcp.exe --version
-          else
-            tar -xzf dist/*.tar.gz -C smoke
-            ./smoke/message-mcp --version
-          fi
+          for prefix in message-mcp message-mcp-lite; do
+            rm -rf smoke && mkdir smoke
+            archive="dist/$prefix-${{ matrix.goos }}-${{ matrix.goarch }}"
+            if [ "${{ matrix.goos }}" = windows ]; then
+              7z x -osmoke "$archive.zip" >/dev/null
+              out=$(./smoke/message-mcp.exe --version)
+            else
+              tar -xzf "$archive.tar.gz" -C smoke
+              out=$(./smoke/message-mcp --version)
+            fi
+            echo "$out"
+            if [ "$prefix" = message-mcp ]; then grep -q telegram <<<"$out"; else ! grep -q telegram <<<"$out"; fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: message-mcp-${{ matrix.goos }}-${{ matrix.goarch }}

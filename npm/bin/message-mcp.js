@@ -4,6 +4,8 @@
 // against the release's checksums.txt, caches it, then runs it with stdio
 // passed straight through (MCP over stdio). Everything this launcher prints
 // goes to stderr so stdout stays a clean MCP channel.
+//
+// MESSAGE_MCP_VARIANT=lite picks the build without Telegram (~35% smaller).
 "use strict";
 const fs = require("fs");
 const os = require("os");
@@ -36,12 +38,15 @@ async function ensureBinary() {
   const goos = PLATFORMS[process.platform];
   const goarch = ARCHES[process.arch];
   if (!goos || !goarch) fail(`no prebuilt binary for ${process.platform}/${process.arch}`);
+  const variant = (process.env.MESSAGE_MCP_VARIANT || "full").toLowerCase();
+  if (variant !== "full" && variant !== "lite") fail(`MESSAGE_MCP_VARIANT must be "full" or "lite", not "${variant}"`);
+  const prefix = variant === "lite" ? "message-mcp-lite" : "message-mcp";
   const exe = goos === "windows" ? "message-mcp.exe" : "message-mcp";
-  const dir = path.join(cacheRoot(), version, `${goos}-${goarch}`);
+  const dir = path.join(cacheRoot(), version, `${variant}-${goos}-${goarch}`);
   const bin = path.join(dir, exe);
   if (fs.existsSync(bin)) return bin;
 
-  const asset = `message-mcp-${goos}-${goarch}${goos === "windows" ? ".zip" : ".tar.gz"}`;
+  const asset = `${prefix}-${goos}-${goarch}${goos === "windows" ? ".zip" : ".tar.gz"}`;
   const base = process.env.MESSAGE_MCP_DOWNLOAD_BASE ||
     `https://github.com/Edison-Watch/message-mcp/releases/download/v${version}`;
   process.stderr.write(`message-mcp: downloading ${asset} (v${version}) ...\n`);
