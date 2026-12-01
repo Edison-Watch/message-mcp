@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	qrcode "github.com/skip2/go-qrcode"
@@ -27,7 +26,9 @@ type loginSession struct {
 	step    *bridgev2.LoginStep
 	err     error
 	waiting bool
-	started time.Time
+	ctx     context.Context
+	cancel  context.CancelFunc
+	form    *cookieForm
 }
 
 func (ls *loginSession) snapshot() (*bridgev2.LoginStep, error, bool) {
@@ -39,6 +40,7 @@ func (ls *loginSession) snapshot() (*bridgev2.LoginStep, error, bool) {
 func (ls *loginSession) set(step *bridgev2.LoginStep, err error) {
 	ls.mu.Lock()
 	ls.step, ls.err = step, err
+	ls.form = nil
 	ls.mu.Unlock()
 }
 
@@ -47,33 +49,29 @@ func (ls *loginSession) set(step *bridgev2.LoginStep, err error) {
 // bridge's background context, not the tool call's.
 func (ls *loginSession) advance(ctx context.Context) {
 	ls.mu.Lock()
-	if ls.waiting {
+	if ls.waiting || ls.step == nil || ls.step.Type != bridgev2.LoginStepTypeDisplayAndWait {
 		ls.mu.Unlock()
 		return
 	}
 	ls.waiting = true
 	ls.mu.Unlock()
 	go func() {
-		defer func() {
-			ls.mu.Lock()
-			ls.waiting = false
-			ls.mu.Unlock()
-		}()
 		for {
-			step, _, _ := ls.snapshot()
-			if step == nil || step.Type != bridgev2.LoginStepTypeDisplayAndWait {
+			ls.mu.Lock()
+			step := ls.step
+			if ls.err != nil || step == nil || step.Type != bridgev2.LoginStepTypeDisplayAndWait {
+				ls.waiting = false
+				ls.mu.Unlock()
 				return
 			}
+			ls.mu.Unlock()
 			waiter, ok := ls.proc.(bridgev2.LoginProcessDisplayAndWait)
 			if !ok {
 				ls.set(step, errors.New("login process cannot wait"))
-				return
+				continue
 			}
 			next, err := waiter.Wait(ctx)
 			ls.set(next, err)
-			if err != nil {
-				return
-			}
 		}
 	}()
 }
@@ -93,11 +91,7 @@ func (ls *loginSession) submit(ctx, bg context.Context, values map[string]string
 		}
 		next, err = p.SubmitUserInput(ctx, values)
 	case bridgev2.LoginStepTypeCookies:
-		p, ok := ls.proc.(bridgev2.LoginProcessCookies)
-		if !ok {
-			return errors.New("login process does not accept cookies")
-		}
-		next, err = p.SubmitCookies(ctx, values)
+		return errors.New("enter cookies in the local login form; call account_login_status for the link")
 	default:
 		return fmt.Errorf("current step %q does not take input; call account_login_status", step.Type)
 	}
@@ -134,24 +128,9 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 		out["fields"] = fields
 		out["next"] = "ask the user for these values, then call account_login_submit with values keyed by field id"
 	case bridgev2.LoginStepTypeCookies:
-		out["status"] = "needs_cookies"
-		p := step.CookiesParams
-		out["site"] = p.URL
-		var fields []map[string]any
-		for _, f := range p.Fields {
-			var where []string
-			for _, src := range f.Sources {
-				w := string(src.Type) + " " + src.Name
-				if src.CookieDomain != "" {
-					w += " (domain " + src.CookieDomain + ")"
-				}
-				where = append(where, w)
-			}
-			fields = append(fields, map[string]any{"id": f.ID, "required": f.Required, "find_in": where})
-		}
-		out["fields"] = fields
-		out["next"] = "ask the user to log in to the site in their browser, open developer tools (Application/Storage > Cookies), " +
-			"copy each listed value, then call account_login_submit with values keyed by field id. Treat these values as passwords."
+		delete(out, "instructions")
+		out["status"] = "waiting_for_user"
+		out["next"] = "Show the local login link to the user. They must enter values directly in their browser. Then call account_login_status."
 	case bridgev2.LoginStepTypeDisplayAndWait:
 		out["status"] = "waiting_for_user"
 		p := step.DisplayAndWaitParams
