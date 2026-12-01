@@ -20,86 +20,91 @@ import (
 // bridgev2 models every network's login as steps (user input, cookies,
 // display-and-wait, complete); we expose the current step to the agent.
 type loginSession struct {
-	net     *Net
-	mu      sync.Mutex
-	proc    bridgev2.LoginProcess
-	step    *bridgev2.LoginStep
-	err     error
-	waiting bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	form    *cookieForm
+	net  *Net
+	mu   sync.Mutex
+	proc bridgev2.LoginProcess
+	step *bridgev2.LoginStep
+	err  error
+	// op serializes all calls to the connector, including Cancel.
+	op     sync.Mutex
+	ctx    context.Context
+	cancel context.CancelFunc
+	form   *cookieForm
 }
 
-func (ls *loginSession) snapshot() (*bridgev2.LoginStep, error, bool) {
+func (ls *loginSession) currentStep() *bridgev2.LoginStep {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
-	return ls.step, ls.err, ls.waiting
+	return ls.step
 }
 
-func (ls *loginSession) set(step *bridgev2.LoginStep, err error) {
-	ls.mu.Lock()
-	ls.step, ls.err = step, err
-	ls.form = nil
-	ls.mu.Unlock()
+func (ls *loginSession) stop() {
+	ls.cancel()
+	ls.op.Lock()
+	defer ls.op.Unlock()
+	ls.proc.Cancel()
 }
 
-// advance keeps calling Wait while the step is display-and-wait (for example
-// while the user scans a QR code or types a pairing code). It runs on the
-// bridge's background context, not the tool call's.
-func (ls *loginSession) advance(ctx context.Context) {
-	ls.mu.Lock()
-	if ls.waiting || ls.step == nil || ls.step.Type != bridgev2.LoginStepTypeDisplayAndWait {
-		ls.mu.Unlock()
-		return
+// transition publishes a connector result before another caller can act on it.
+// Status reads use mu separately, so waiting for the network never blocks polling.
+func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*bridgev2.LoginStep, error)) error {
+	ls.op.Lock()
+	defer ls.op.Unlock()
+	if err := ls.ctx.Err(); err != nil {
+		return err
 	}
-	ls.waiting = true
+	if ls.currentStep() != expected {
+		return errors.New("login step changed; check account_login_status")
+	}
+	next, err := call()
+	ls.mu.Lock()
+	ls.step, ls.err, ls.form = next, err, nil
 	ls.mu.Unlock()
-	go func() {
-		for {
-			ls.mu.Lock()
-			step := ls.step
-			if ls.err != nil || step == nil || step.Type != bridgev2.LoginStepTypeDisplayAndWait {
-				ls.waiting = false
-				ls.mu.Unlock()
-				return
-			}
-			ls.mu.Unlock()
+	if err == nil && next != nil && next.Type == bridgev2.LoginStepTypeDisplayAndWait {
+		go ls.transition(next, func() (*bridgev2.LoginStep, error) {
 			waiter, ok := ls.proc.(bridgev2.LoginProcessDisplayAndWait)
 			if !ok {
-				ls.set(step, errors.New("login process cannot wait"))
-				continue
+				return nil, errors.New("login process cannot wait")
 			}
-			next, err := waiter.Wait(ctx)
-			ls.set(next, err)
-		}
-	}()
+			return waiter.Wait(ls.ctx)
+		})
+	}
+	return err
 }
 
-func (ls *loginSession) submit(ctx, bg context.Context, values map[string]string) error {
-	step, _, _ := ls.snapshot()
+func (ls *loginSession) submit(values map[string]string) error {
+	step := ls.currentStep()
 	if step == nil {
 		return errors.New("no login in progress")
 	}
-	var next *bridgev2.LoginStep
-	var err error
-	switch step.Type {
-	case bridgev2.LoginStepTypeUserInput:
-		p, ok := ls.proc.(bridgev2.LoginProcessUserInput)
-		if !ok {
-			return errors.New("login process does not accept user input")
-		}
-		next, err = p.SubmitUserInput(ctx, values)
-	case bridgev2.LoginStepTypeCookies:
-		return errors.New("enter cookies in the local login form; call account_login_status for the link")
-	default:
+	if needsLocalForm(step) {
+		return errors.New("enter credentials in the local login form; call account_login_status for the link")
+	}
+	if step.Type != bridgev2.LoginStepTypeUserInput {
 		return fmt.Errorf("current step %q does not take input; call account_login_status", step.Type)
 	}
-	ls.set(next, err)
-	if err == nil {
-		ls.advance(bg)
+	return ls.transition(step, func() (*bridgev2.LoginStep, error) {
+		p, ok := ls.proc.(bridgev2.LoginProcessUserInput)
+		if !ok {
+			return nil, errors.New("login process does not accept user input")
+		}
+		return p.SubmitUserInput(ls.ctx, values)
+	})
+}
+
+func needsLocalForm(step *bridgev2.LoginStep) bool {
+	if step.Type == bridgev2.LoginStepTypeCookies {
+		return true
 	}
-	return err
+	if step.Type == bridgev2.LoginStepTypeUserInput && step.UserInputParams != nil {
+		for _, field := range step.UserInputParams.Fields {
+			switch field.Type {
+			case bridgev2.LoginInputFieldTypePassword, bridgev2.LoginInputFieldType2FACode, bridgev2.LoginInputFieldTypeToken:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // describeStep turns a login step into something an agent can act on.
@@ -115,6 +120,11 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 		return out
 	}
 	out["step"] = string(step.Type)
+	if needsLocalForm(step) {
+		out["status"] = "waiting_for_user"
+		out["next"] = "Show the local login link to the user. They must enter values directly in their browser. Then call account_login_status."
+		return out
+	}
 	if instr := fmt.Sprint(step.Instructions); instr != "" {
 		out["instructions"] = instr
 	}
@@ -127,10 +137,6 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 		}
 		out["fields"] = fields
 		out["next"] = "ask the user for these values, then call account_login_submit with values keyed by field id"
-	case bridgev2.LoginStepTypeCookies:
-		delete(out, "instructions")
-		out["status"] = "waiting_for_user"
-		out["next"] = "Show the local login link to the user. They must enter values directly in their browser. Then call account_login_status."
 	case bridgev2.LoginStepTypeDisplayAndWait:
 		out["status"] = "waiting_for_user"
 		p := step.DisplayAndWaitParams

@@ -61,7 +61,7 @@ Network-neutral names, so every network shares one tool set. Every tool takes an
 **Linking happens in chat.** bridgev2 already models every network's login as steps:
 user input, cookies, or display-and-wait. `account_login_start` returns the first step
 (for example, a WhatsApp pairing code to type on the phone, or a Telegram code prompt).
-For a cookie step, the user opens a short-lived loopback link and enters credentials directly in a browser. The agent polls `account_login_status`. Other user-input steps use `account_login_submit`.
+For a cookie, password, token, or verification-code step, the user opens a short-lived loopback link and enters credentials directly in a browser. The agent polls `account_login_status`. Other user-input steps use `account_login_submit`.
 
 ## 5. Policy gate (on by default, configurable)
 

@@ -141,7 +141,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 		mcp.WithString("flow", mcp.Description("Login flow ID; defaults to the network's first flow")),
 	), t.loginStart)
 	s.AddTool(mcp.NewTool("account_login_submit",
-		mcp.WithDescription("Submit fields for a user-input login step. Enter browser cookies and cookie-step headers only in the local login form."),
+		mcp.WithDescription("Submit fields for a user-input login step. Enter cookies, passwords, verification codes and tokens only in the local login form."),
 		mcp.WithObject("values", mcp.Required(), mcp.Description("Field id to value")),
 	), t.loginSubmit)
 	s.AddTool(mcp.NewTool("account_login_status", mcp.WithDescription("Get the current login step, e.g. whether the user has scanned the QR or entered the code.")), t.loginStatus)
@@ -244,8 +244,8 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	}
 	t.mu.Lock()
 	if t.login != nil && t.login.proc != nil {
-		t.login.cancel()
-		t.login.proc.Cancel()
+		t.login.stop()
+		t.login = nil
 	}
 	proc, err := n.Bridge.Network.CreateLogin(ctx, user, flow)
 	if err != nil {
@@ -256,10 +256,8 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel}
 	ls := t.login
 	t.mu.Unlock()
-	step, err := proc.Start(loginCtx)
-	ls.set(step, err)
-	if err == nil {
-		ls.advance(loginCtx)
+	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {
+		return errResult("could not start %s login: %v", n.ID, err)
 	}
 	return ls.result(t.exportDir)
 }
@@ -276,8 +274,7 @@ func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	for k, v := range raw {
 		values[k] = fmt.Sprint(v)
 	}
-	bg := ls.ctx
-	if err := ls.submit(bg, bg, values); err != nil {
+	if err := ls.submit(values); err != nil {
 		return errResult("login step failed: %v", err)
 	}
 	return ls.result(t.exportDir)
