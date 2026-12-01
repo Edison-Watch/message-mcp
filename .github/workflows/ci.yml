@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet
+        run: CGO_ENABLED=1 go vet -tags goolm ./...
+      - name: Test (fake-network end-to-end suite, race detector)
+        run: CGO_ENABLED=1 go test -race -tags goolm ./...
+      - name: npm launcher syntax
+        run: node --check npm/bin/message-mcp.js
+
+  build:
+    needs: test
+    uses: ./.github/workflows/build.yml
+    with:
+      version: 0.0.0-ci.${{ github.run_number }}

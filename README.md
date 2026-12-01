@@ -13,6 +13,28 @@ Safe, policy-checked access to WhatsApp for AI agents, through one MCP interface
 ![Quickstart: setup, pairing code, linked](docs/quickstart.png)
 
 <details>
+<summary>Install</summary>
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "messages": { "command": "npx", "args": ["-y", "@edison-watch/message-mcp"] } } }
+```
+
+Homebrew (macOS, Linux):
+
+```bash
+brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp
+```
+
+```bash
+brew install message-mcp
+```
+
+Or download a binary from [Releases](https://github.com/Edison-Watch/message-mcp/releases). Build from source: [docs/BUILDING.md](docs/BUILDING.md).
+</details>
+
+<details>
 <summary>Commands</summary>
 
 ```bash
