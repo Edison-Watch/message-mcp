@@ -1,10 +1,17 @@
 package tools
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 
@@ -41,21 +48,206 @@ func TestQRStepReturnsImage(t *testing.T) {
 	}
 }
 
-func TestCookieStepListsWhereToFindValues(t *testing.T) {
-	step := &bridgev2.LoginStep{
-		Type: bridgev2.LoginStepTypeCookies,
-		CookiesParams: &bridgev2.LoginCookiesParams{
-			URL: "https://x.com",
-			Fields: []bridgev2.LoginCookieField{{ID: "ct0", Required: true,
-				Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "ct0", CookieDomain: "x.com"}}}},
-		},
+type cookieTestLogin struct {
+	bridgev2.LoginProcess
+	submit func(map[string]string) (*bridgev2.LoginStep, error)
+}
+
+func (p cookieTestLogin) SubmitCookies(_ context.Context, values map[string]string) (*bridgev2.LoginStep, error) {
+	return p.submit(values)
+}
+
+func TestCookieLoginUsesLocalForm(t *testing.T) {
+	for _, reject := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		const value = "test-cookie-value"
+		ls := &loginSession{
+			ctx: ctx, net: &Net{ID: "twitter", Name: "X"},
+			step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
+				URL: "https://x.com", Fields: []bridgev2.LoginCookieField{{ID: "ct0", Required: true}},
+			}},
+			proc: cookieTestLogin{submit: func(values map[string]string) (*bridgev2.LoginStep, error) {
+				if values["ct0"] != value {
+					t.Error("connector did not receive the submitted cookie")
+				}
+				if reject {
+					return nil, errors.New("upstream error containing " + value)
+				}
+				return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeComplete}, nil
+			}},
+		}
+		if err := ls.submit(map[string]string{"ct0": value}); err == nil {
+			t.Fatal("MCP submission accepted on cookie step")
+		}
+		d := formStatus(t, ls)
+		link, ok := d["login_url"].(string)
+		if !ok || d["status"] != "waiting_for_user" || d["fields"] != nil || formStatus(t, ls)["login_url"] != link {
+			t.Fatal("expected stable local form link without cookie fields")
+		}
+		u, err := url.Parse(link)
+		if err != nil || u.Hostname() != "127.0.0.1" {
+			t.Fatal("expected loopback URL")
+		}
+		resp, err := http.Get(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || !strings.Contains(string(body), `name="ct0"`) {
+			t.Fatal("expected cookie entry field")
+		}
+		postForm(t, link, "https://unrelated.example", url.Values{"ct0": {value}}, http.StatusForbidden)
+		wantStatus, wantCode := "complete", http.StatusOK
+		if reject {
+			wantStatus, wantCode = "failed", http.StatusBadRequest
+		}
+		postForm(t, link, "http://"+u.Host, url.Values{"ct0": {value}}, wantCode)
+		if got := formStatus(t, ls)["status"]; got != wantStatus {
+			t.Fatalf("got %v, want %s", got, wantStatus)
+		}
+		cancel()
 	}
-	d := describeStep("twitter", step, nil)
-	if d["status"] != "needs_cookies" || d["site"] != "https://x.com" {
-		t.Fatalf("unexpected: %v", d)
+}
+
+func formStatus(t *testing.T, ls *loginSession) map[string]any {
+	t.Helper()
+	res, err := ls.result("")
+	if err != nil {
+		t.Fatal(err)
 	}
-	f := d["fields"].([]map[string]any)[0]
-	if f["id"] != "ct0" || f["find_in"].([]string)[0] != "cookie ct0 (domain x.com)" {
-		t.Fatalf("unexpected field: %v", f)
+	raw := res.Content[0].(mcp.TextContent).Text
+	if strings.Contains(raw, "test-cookie-value") {
+		t.Fatal("cookie leaked through login status")
+	}
+	var d map[string]any
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func postForm(t *testing.T, link, origin string, values url.Values, want int) {
+	t.Helper()
+	req, err := http.NewRequest("POST", link, strings.NewReader(values.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != want || strings.Contains(string(body), "test-cookie-value") {
+		t.Fatal("unexpected form response", resp.StatusCode)
+	}
+}
+
+func TestWebviewRequired(t *testing.T) {
+	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "twitter"},
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{JSRequired: true}}}
+	d := formStatus(t, ls)
+	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.form != nil || !strings.Contains(d["next"].(string), "flow=cookies") {
+		t.Fatalf("expected supported fallback without opening a listener: %v", d)
+	}
+}
+
+type blockingCookieLogin struct {
+	bridgev2.LoginProcess
+	entered   chan context.Context
+	release   chan struct{}
+	cancelled chan struct{}
+}
+
+func (p *blockingCookieLogin) SubmitCookies(ctx context.Context, _ map[string]string) (*bridgev2.LoginStep, error) {
+	p.entered <- ctx
+	<-p.release
+	return nil, ctx.Err()
+}
+func (p *blockingCookieLogin) Cancel() { close(p.cancelled) }
+
+func TestStopDuringCookieVerification(t *testing.T) {
+	p := &blockingCookieLogin{entered: make(chan context.Context, 1), release: make(chan struct{}), cancelled: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ls := &loginSession{ctx: ctx, cancel: cancel, net: &Net{ID: "test"}, proc: p, step: &bridgev2.LoginStep{
+		Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{},
+	}}
+	link := formStatus(t, ls)["login_url"].(string)
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := ls.form
+	done := make(chan struct{})
+	go func() { defer close(done); postForm(t, link, "http://"+u.Host, nil, http.StatusBadRequest) }()
+	var verifyCtx context.Context
+	select {
+	case verifyCtx = <-p.entered:
+	case <-time.After(5 * time.Second):
+		close(p.release)
+		t.Fatal("verification did not start")
+	}
+	deadline, ok := verifyCtx.Deadline()
+	if !ok || time.Until(deadline) > loginVerificationTimeout || time.Until(deadline) < loginVerificationTimeout-5*time.Second || form.ctx.Err() == nil || verifyCtx.Err() != nil {
+		t.Error("verification did not get a fresh independent deadline after admission closed")
+	}
+	if got := formStatus(t, ls)["status"]; got != "processing" {
+		t.Errorf("poll returned %v during verification", got)
+	}
+	go ls.stop()
+	<-verifyCtx.Done()
+	select {
+	case <-p.cancelled:
+		t.Error("connector cancelled while SubmitCookies was active")
+	default:
+	}
+	close(p.release)
+	select {
+	case <-p.cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connector cleanup did not finish")
+	}
+	<-done
+	if err := ls.transition(ls.currentStep(), func() (*bridgev2.LoginStep, error) { t.Fatal("called cancelled connector"); return nil, nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stale call: %v", err)
+	}
+}
+
+type pinLogin struct{ cookieTestLogin }
+
+func (p pinLogin) SubmitUserInput(ctx context.Context, values map[string]string) (*bridgev2.LoginStep, error) {
+	if values["pin"] != "fictional-pin" {
+		return nil, errors.New("unexpected input")
+	}
+	return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeComplete}, nil
+}
+
+func TestCookieLoginContinuesWithPrivatePIN(t *testing.T) {
+	next := &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, UserInputParams: &bridgev2.LoginUserInputParams{
+		Fields: []bridgev2.LoginInputDataField{{ID: "pin", Type: bridgev2.LoginInputFieldType2FACode}}}}
+	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "test"}, proc: pinLogin{cookieTestLogin{submit: func(map[string]string) (*bridgev2.LoginStep, error) { return next, nil }}},
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{}}}
+	send := func(d map[string]any, values url.Values) {
+		t.Helper()
+		link := d["login_url"].(string)
+		u, err := url.Parse(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		postForm(t, link, "http://"+u.Host, values, http.StatusOK)
+	}
+	send(formStatus(t, ls), nil)
+	d := formStatus(t, ls)
+	if d["fields"] != nil || d["status"] != "waiting_for_user" || ls.submit(map[string]string{"pin": "fictional-pin"}) == nil {
+		t.Fatal("PIN was requested or accepted through MCP")
+	}
+	send(d, url.Values{"pin": {"fictional-pin"}})
+	if formStatus(t, ls)["status"] != "complete" {
+		t.Fatal("PIN did not complete login")
 	}
 }

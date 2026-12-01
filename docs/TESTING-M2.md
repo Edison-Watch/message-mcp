@@ -18,6 +18,8 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 | Slack | `email`, `token`, `app` | email, then the code Slack sends | first step ✅ |
 | X DMs | `cookies`, `password`, `google`, `apple` | cookies `ct0`, `auth_token` | first step ✅ |
 
+For cookie, PIN, password, or token steps, open the returned loopback link on the machine running message-mcp. Enter the requested credentials in that form, then poll `account_login_status`. The link expires after ten minutes. An accepted submission gets a fresh two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
+
 For each network, check:
 
 1. `account_login_start` → finish the steps → `accounts_list` shows it `CONNECTED`.

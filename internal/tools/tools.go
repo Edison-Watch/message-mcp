@@ -141,7 +141,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 		mcp.WithString("flow", mcp.Description("Login flow ID; defaults to the network's first flow")),
 	), t.loginStart)
 	s.AddTool(mcp.NewTool("account_login_submit",
-		mcp.WithDescription("Submit input or cookies for the current login step, keyed by the field ids from the step."),
+		mcp.WithDescription("Submit fields for a user-input login step. Enter cookies, passwords, verification codes and tokens only in the local login form."),
 		mcp.WithObject("values", mcp.Required(), mcp.Description("Field id to value")),
 	), t.loginSubmit)
 	s.AddTool(mcp.NewTool("account_login_status", mcp.WithDescription("Get the current login step, e.g. whether the user has scanned the QR or entered the code.")), t.loginStatus)
@@ -244,22 +244,22 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	}
 	t.mu.Lock()
 	if t.login != nil && t.login.proc != nil {
-		t.login.proc.Cancel()
+		t.login.stop()
+		t.login = nil
 	}
 	proc, err := n.Bridge.Network.CreateLogin(ctx, user, flow)
 	if err != nil {
 		t.mu.Unlock()
 		return errResult("could not start %s login (flow %q): %v", n.ID, flow, err)
 	}
-	t.login = &loginSession{net: n, proc: proc, started: time.Now()}
+	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
+	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel}
 	ls := t.login
 	t.mu.Unlock()
-	step, err := proc.Start(n.Bridge.BackgroundCtx)
-	ls.set(step, err)
-	if err == nil {
-		ls.advance(n.Bridge.BackgroundCtx)
+	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {
+		return errResult("could not start %s login: %v", n.ID, err)
 	}
-	return stepResult(n.ID, step, err, t.exportDir)
+	return ls.result(t.exportDir)
 }
 
 func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -274,12 +274,10 @@ func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	for k, v := range raw {
 		values[k] = fmt.Sprint(v)
 	}
-	bg := ls.net.Bridge.BackgroundCtx
-	if err := ls.submit(bg, bg, values); err != nil {
+	if err := ls.submit(values); err != nil {
 		return errResult("login step failed: %v", err)
 	}
-	step, err, _ := ls.snapshot()
-	return stepResult(ls.net.ID, step, err, t.exportDir)
+	return ls.result(t.exportDir)
 }
 
 func (t *Tools) loginStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -289,8 +287,7 @@ func (t *Tools) loginStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.Ca
 	if ls == nil {
 		return jsonResult(map[string]any{"status": "not_started"})
 	}
-	step, err, _ := ls.snapshot()
-	return stepResult(ls.net.ID, step, err, t.exportDir)
+	return ls.result(t.exportDir)
 }
 
 func (t *Tools) accountLogout(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
