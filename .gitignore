@@ -14,3 +14,5 @@ node_modules/
 docs/diagrams/*.html
 /message-mcp
 /dist/
+*.o
+*.exe
