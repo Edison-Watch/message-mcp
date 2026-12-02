@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/Edison-Watch/message-mcp/internal/app"
 	"github.com/Edison-Watch/message-mcp/internal/networks"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
+	"github.com/Edison-Watch/message-mcp/internal/remote"
 	"github.com/Edison-Watch/message-mcp/internal/secure"
 	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
@@ -44,6 +46,7 @@ func main() {
 	dataDir := flag.String("data-dir", defaultDataDir(), "where account sessions, messages and logs are stored")
 	only := flag.String("networks", "", "comma-separated network IDs to enable (default: all)")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	httpAddr := flag.String("http", "", "serve MCP over HTTPS-fronted Streamable HTTP on this address (e.g. :8080) instead of stdio; see docs/REMOTE.md")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("message-mcp", version)
@@ -52,7 +55,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(*dataDir, *only); err != nil {
+	if err := run(*dataDir, *only, *httpAddr); err != nil {
 		fmt.Fprintln(os.Stderr, "message-mcp:", err)
 		os.Exit(1)
 	}
@@ -96,7 +99,15 @@ func migrateLegacyDB(dataDir string) {
 	}
 }
 
-func run(dataDir, only string) error {
+func run(dataDir, only, httpAddr string) error {
+	// Remote mode: check the OAuth config before starting anything.
+	var remoteCfg remote.Config
+	if httpAddr != "" {
+		var err error
+		if remoteCfg, err = remote.ConfigFromEnv(); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
 	}
@@ -105,13 +116,18 @@ func run(dataDir, only string) error {
 		return err
 	}
 	defer logFile.Close()
-	log := zerolog.New(logFile).With().Timestamp().Logger().Level(zerolog.DebugLevel)
+	var logOut io.Writer = logFile
+	if httpAddr != "" {
+		// stdout is free in HTTP mode; hosting platforms collect it.
+		logOut = zerolog.MultiLevelWriter(logFile, os.Stdout)
+	}
+	log := zerolog.New(logOut).With().Timestamp().Logger().Level(zerolog.DebugLevel)
 
 	box, err := secure.Open(dataDir)
 	if err != nil {
 		return fmt.Errorf("encryption key: %w", err)
 	}
-	if box.KeySource != "keychain" {
+	if box.KeySource == "file" {
 		log.Warn().Msg("No OS keychain available; the data key is stored in data.key in the data directory")
 	}
 	migrateLegacyDB(dataDir)
@@ -160,9 +176,22 @@ func run(dataDir, only string) error {
 	go retentionLoop(ctx, nets, exportDir, log)
 
 	s := server.NewMCPServer("message-mcp", version, server.WithToolCapabilities(false))
-	tools.New(nets, gate, exportDir).Register(s)
-	log.Info().Str("data_dir", dataDir).Int("networks", len(nets)).Msg("Serving MCP over stdio")
-	return server.ServeStdio(s)
+	t := tools.New(nets, gate, exportDir)
+	if httpAddr == "" {
+		t.Register(s)
+		log.Info().Str("data_dir", dataDir).Int("networks", len(nets)).Msg("Serving MCP over stdio")
+		return server.ServeStdio(s)
+	}
+	auth, err := remote.NewAuthenticator(ctx, remoteCfg)
+	if err != nil {
+		return fmt.Errorf("oauth: %w", err)
+	}
+	forms := remote.NewForms(remoteCfg.PublicURL)
+	t.SetRemote(forms) // before Register: tool descriptions differ in remote mode
+	t.Register(s)
+	log.Info().Str("addr", httpAddr).Str("public_url", remoteCfg.PublicURL).Str("issuer", remoteCfg.Issuer).
+		Int("networks", len(nets)).Msg("Serving MCP over Streamable HTTP")
+	return remote.Serve(ctx, httpAddr, remote.Handler(s, auth, forms))
 }
 
 // lockDown keeps the data directory and databases owner-only: network

@@ -29,3 +29,16 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal("wrong key decrypted")
 	}
 }
+
+func TestKeyFromEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MESSAGE_MCP_DATA_KEY", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=")
+	b, err := Open(dir)
+	if err != nil || b.KeySource != "env" {
+		t.Fatalf("env key: %v %v", b, err)
+	}
+	t.Setenv("MESSAGE_MCP_DATA_KEY", "too-short")
+	if _, err := Open(dir); err == nil {
+		t.Fatal("accepted a malformed key")
+	}
+}

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -250,4 +252,69 @@ func TestCookieLoginContinuesWithPrivatePIN(t *testing.T) {
 	if formStatus(t, ls)["status"] != "complete" {
 		t.Fatal("PIN did not complete login")
 	}
+}
+
+// testHost is a FormHost backed by an httptest server, standing in for the
+// remote server's public router.
+type testHost struct {
+	srv    *httptest.Server
+	mu     sync.Mutex
+	routes map[string]http.Handler
+}
+
+func newTestHost(t *testing.T) *testHost {
+	h := &testHost{routes: map[string]http.Handler{}}
+	h.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		route := h.routes[r.URL.Path]
+		h.mu.Unlock()
+		if route == nil {
+			http.NotFound(w, r)
+			return
+		}
+		route.ServeHTTP(w, r)
+	}))
+	t.Cleanup(h.srv.Close)
+	return h
+}
+
+func (h *testHost) Origin() string { return h.srv.URL }
+func (h *testHost) Mount(path string, handler http.Handler) func() {
+	h.mu.Lock()
+	h.routes[path] = handler
+	h.mu.Unlock()
+	return func() { h.mu.Lock(); delete(h.routes, path); h.mu.Unlock() }
+}
+
+func TestCookieFormOnPublicHost(t *testing.T) {
+	host := newTestHost(t)
+	const value = "remote-cookie-value"
+	ls := &loginSession{
+		ctx: t.Context(), net: &Net{ID: "twitter", Name: "X"}, formHost: host,
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
+			URL: "https://x.com", Fields: []bridgev2.LoginCookieField{{ID: "ct0", Required: true}},
+		}},
+		proc: cookieTestLogin{submit: func(values map[string]string) (*bridgev2.LoginStep, error) {
+			if values["ct0"] != value {
+				t.Error("connector did not receive the cookie")
+			}
+			return &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeComplete}, nil
+		}},
+	}
+	link := formStatus(t, ls)["login_url"].(string)
+	if !strings.HasPrefix(link, host.srv.URL+"/login/") {
+		t.Fatalf("form not on the public host: %s", link)
+	}
+	resp, err := http.Get(link)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("GET form: %v %v", err, resp)
+	}
+	resp.Body.Close()
+	postForm(t, link, "https://evil.example", url.Values{"ct0": {"remote-cookie-value"}}, http.StatusForbidden)
+	postForm(t, link, host.srv.URL, url.Values{"ct0": {"remote-cookie-value"}}, http.StatusOK)
+	if got := formStatus(t, ls)["status"]; got != "complete" {
+		t.Fatalf("status %v", got)
+	}
+	// One use only: once submitted the route is unmounted, so a replay finds nothing.
+	postForm(t, link, host.srv.URL, url.Values{"ct0": {"remote-cookie-value"}}, http.StatusNotFound)
 }

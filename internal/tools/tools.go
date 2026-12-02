@@ -4,11 +4,13 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -50,7 +52,13 @@ type Tools struct {
 	exportDir string
 	login     *loginSession
 	mu        sync.Mutex
+	// Remote mode: forms on the public URL, media as content instead of paths.
+	formHost FormHost
+	remote   bool
 }
+
+// SetRemote switches the tools to remote mode (see FormHost).
+func (t *Tools) SetRemote(host FormHost) { t.formHost, t.remote = host, true }
 
 func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
 	return &Tools{nets: nets, gate: gate, exportDir: exportDir}
@@ -176,10 +184,17 @@ func (t *Tools) Register(s *server.MCPServer) {
 		messageID, mcp.WithString("emoji", mcp.Required(), mcp.Description("A single emoji, e.g. 👍"))), t.messagesReact)
 
 	// Media
-	s.AddTool(mcp.NewTool("media_download",
-		mcp.WithDescription("Save the image, video, voice note or file attached to a message to a local file and return its path."), messageID), t.mediaDownload)
-	s.AddTool(mcp.NewTool("media_send", mcp.WithDescription("Send a local file (image, video, audio or document) to a chat. Subject to the policy gate."),
-		chatID, mcp.WithString("file_path", mcp.Required(), mcp.Description("Absolute path of the file to send")),
+	downloadDesc := "Save the image, video, voice note or file attached to a message to a local file and return its path."
+	sendDesc := "Send a file (image, video, audio or document) to a chat, from file_path or file_base64. Subject to the policy gate."
+	if t.remote {
+		downloadDesc = "Return the image, video, voice note or file attached to a message (images inline, other files as an embedded resource)."
+		sendDesc = "Send a file (image, video, audio or document) to a chat: pass its bytes as file_base64 plus file_name. Subject to the policy gate."
+	}
+	s.AddTool(mcp.NewTool("media_download", mcp.WithDescription(downloadDesc), messageID), t.mediaDownload)
+	s.AddTool(mcp.NewTool("media_send", mcp.WithDescription(sendDesc), chatID,
+		mcp.WithString("file_path", mcp.Description("Absolute path of a local file (local mode only)")),
+		mcp.WithString("file_base64", mcp.Description("The file's bytes, base64-encoded")),
+		mcp.WithString("file_name", mcp.Description("File name, e.g. photo.jpg (with file_base64)")),
 		mcp.WithString("caption", mcp.Description("Optional caption"))), t.mediaSend)
 
 	// Groups
@@ -253,7 +268,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		return errResult("could not start %s login (flow %q): %v", n.ID, flow, err)
 	}
 	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
-	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel}
+	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost}
 	ls := t.login
 	t.mu.Unlock()
 	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {
@@ -716,6 +731,18 @@ func (t *Tools) mediaDownload(ctx context.Context, req mcp.CallToolRequest) (*mc
 			fileName += exts[0]
 		}
 	}
+	kind := strings.TrimPrefix(string(m.MsgType), "m.")
+	if t.remote {
+		// The caller can't read files on this server: return the bytes.
+		info := fmt.Sprintf(`{"file_name": %q, "mime_type": %q, "size": %d, "kind": %q}`, fileName, mimeType, len(data), kind)
+		b64 := base64.StdEncoding.EncodeToString(data)
+		if strings.HasPrefix(mimeType, "image/") {
+			return mcp.NewToolResultImage(info, b64, mimeType), nil
+		}
+		return mcp.NewToolResultResource(info, mcp.BlobResourceContents{
+			URI: "message-mcp://media/" + parsed.FileID + "/" + url.PathEscape(fileName), MIMEType: mimeType, Blob: b64,
+		}), nil
+	}
 	if err = os.MkdirAll(t.exportDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -727,7 +754,7 @@ func (t *Tools) mediaDownload(ctx context.Context, req mcp.CallToolRequest) (*mc
 	if err = os.WriteFile(out, data, 0o600); err != nil {
 		return nil, err
 	}
-	return jsonResult(map[string]any{"path": out, "mime_type": mimeType, "size": len(data), "kind": strings.TrimPrefix(string(m.MsgType), "m.")})
+	return jsonResult(map[string]any{"path": out, "mime_type": mimeType, "size": len(data), "kind": kind})
 }
 
 func (t *Tools) mediaSend(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -736,17 +763,36 @@ func (t *Tools) mediaSend(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 		return errResult("%v", err)
 	}
 	path, caption := req.GetString("file_path", ""), req.GetString("caption", "")
-	st, err := os.Stat(path)
-	if err != nil {
-		return errResult("cannot read file: %v", err)
-	} else if st.IsDir() {
-		return errResult("file_path is a directory")
-	} else if st.Size() > maxMediaSize {
-		return errResult("file is %d MB; the limit is %d MB", st.Size()>>20, maxMediaSize>>20)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return errResult("cannot read file: %v", err)
+	var data []byte
+	if b64 := req.GetString("file_base64", ""); b64 != "" {
+		if base64.StdEncoding.DecodedLen(len(b64)) > maxMediaSize {
+			return errResult("file is larger than the %d MB limit", maxMediaSize>>20)
+		}
+		if data, err = base64.StdEncoding.DecodeString(b64); err != nil {
+			return errResult("file_base64 is not valid base64: %v", err)
+		}
+		path = req.GetString("file_name", "")
+		if path == "" {
+			return errResult("file_name is required with file_base64")
+		}
+		path = filepath.Base(path)
+	} else if t.remote {
+		return errResult("this server is remote and can't read your files: send the file as file_base64 with file_name")
+	} else {
+		if path == "" {
+			return errResult("pass file_path, or file_base64 with file_name")
+		}
+		st, err := os.Stat(path)
+		if err != nil {
+			return errResult("cannot read file: %v", err)
+		} else if st.IsDir() {
+			return errResult("file_path is a directory")
+		} else if st.Size() > maxMediaSize {
+			return errResult("file is %d MB; the limit is %d MB", st.Size()>>20, maxMediaSize>>20)
+		}
+		if data, err = os.ReadFile(path); err != nil {
+			return errResult("cannot read file: %v", err)
+		}
 	}
 	mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
 	if mimeType == "" {

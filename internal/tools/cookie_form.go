@@ -21,7 +21,7 @@ const loginVerificationTimeout = 2 * time.Minute
 var cookiePage = template.Must(template.New("login").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Link {{.Network}}</title>
 <h1>Link {{.Network}}</h1>
-{{if .CookiesParams}}<p>Sign in at {{.CookiesParams.URL}} in another tab. Use your browser's developer tools to copy the listed values into this local form.</p>{{else}}<p>{{.Instructions}}</p>{{end}}
+{{if .CookiesParams}}<p>Sign in at {{.CookiesParams.URL}} in another tab. Use your browser's developer tools to copy the listed values into this form. They go only to this message-mcp server.</p>{{else}}<p>{{.Instructions}}</p>{{end}}
 <form method="post" autocomplete="off">
 {{if .CookiesParams}}{{range .CookiesParams.Fields}}<p><label>{{.ID}} <input type="password" name="{{.ID}}" {{if .Required}}required{{end}}></label>
 {{range .Sources}}<small>{{.Type}} {{.Name}} {{.CookieDomain}}</small>{{end}}</p>{{end}}
@@ -29,6 +29,14 @@ var cookiePage = template.Must(template.New("login").Parse(`<!doctype html>
 {{if .Options}}<select name="{{.ID}}">{{range .Options}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
 {{else}}<input type="password" name="{{.ID}}" {{if not .Optional}}required{{end}}>{{end}}</label> {{.Description}}</p>{{end}}{{end}}
 <button type="submit">Link account</button></form></html>`))
+
+// FormHost mounts credential forms on a public router (remote mode).
+type FormHost interface {
+	// Origin is the public scheme://host the forms are served from.
+	Origin() string
+	// Mount serves h at path until the returned function is called.
+	Mount(path string, h http.Handler) (unmount func())
+}
 
 type cookieForm struct {
 	url       string
@@ -97,21 +105,34 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 			required[f.ID] = !f.Optional
 		}
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return nil, err
-	}
 	ctx, stop := context.WithTimeout(ls.ctx, cookieFormLifetime)
-	host := listener.Addr().String()
-	path := "/" + rand.Text()
-	form := &cookieForm{url: "http://" + host + path, step: step, ctx: ctx}
+	// Locally the form gets its own loopback listener; in remote mode it is
+	// mounted on the server's public HTTPS router (see FormHost).
+	var listener net.Listener
+	var host, origin, path, link string
+	if ls.formHost != nil {
+		path = "/login/" + rand.Text()
+		origin = ls.formHost.Origin()
+		link = origin + path
+	} else {
+		var err error
+		if listener, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
+			stop()
+			return nil, err
+		}
+		host = listener.Addr().String()
+		path = "/" + rand.Text()
+		origin = "http://" + host
+		link = origin + path
+	}
+	form := &cookieForm{url: link, step: step, ctx: ctx}
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-		if r.Host != host || r.URL.Path != path || r.URL.RawQuery != "" {
+		if (listener != nil && r.Host != host) || r.URL.Path != path || r.URL.RawQuery != "" {
 			http.NotFound(w, r)
 			return
 		}
@@ -127,7 +148,7 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 				*bridgev2.LoginStep
 			}{ls.net.Name, step})
 		case http.MethodPost:
-			if r.Header.Get("Origin") != "http://"+host {
+			if r.Header.Get("Origin") != origin {
 				http.Error(w, "Invalid origin.", http.StatusForbidden)
 				return
 			}
@@ -176,6 +197,11 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 			w.Header().Set("Allow", "GET, POST")
 			http.Error(w, "Unsupported method.", http.StatusMethodNotAllowed)
 		}
+	}
+	if ls.formHost != nil {
+		unmount := ls.formHost.Mount(path, http.HandlerFunc(handler))
+		context.AfterFunc(ctx, unmount)
+		return form, nil
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(handler), ReadTimeout: 15 * time.Second,
 		WriteTimeout: cookieFormLifetime, MaxHeaderBytes: 16 << 10}

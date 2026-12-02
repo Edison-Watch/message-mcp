@@ -30,6 +30,8 @@ type loginSession struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	form   *cookieForm
+	// formHost, when set, serves credential forms on the public URL (remote mode).
+	formHost FormHost
 }
 
 func (ls *loginSession) currentStep() *bridgev2.LoginStep {

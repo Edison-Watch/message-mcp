@@ -33,7 +33,17 @@ type Box struct {
 }
 
 // Open loads (or creates) the key for this data directory.
+//
+// MESSAGE_MCP_DATA_KEY (32 bytes, base64) takes precedence: on servers the key
+// comes from a secret, so it never sits on the same disk as the data.
 func Open(dataDir string) (*Box, error) {
+	if env := os.Getenv("MESSAGE_MCP_DATA_KEY"); env != "" {
+		key, err := base64.StdEncoding.DecodeString(env)
+		if err != nil || len(key) != 32 {
+			return nil, errors.New("MESSAGE_MCP_DATA_KEY must be 32 random bytes, base64-encoded (openssl rand -base64 32)")
+		}
+		return New(key, "env")
+	}
 	account := "data-key:" + dataDir
 	keyFile := filepath.Join(dataDir, "data.key")
 	var key []byte

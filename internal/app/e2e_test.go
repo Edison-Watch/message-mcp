@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/Edison-Watch/message-mcp/internal/fakenet"
 	"github.com/Edison-Watch/message-mcp/internal/networks"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
+	"github.com/Edison-Watch/message-mcp/internal/remote"
 	"github.com/Edison-Watch/message-mcp/internal/secure"
 	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
@@ -37,7 +39,11 @@ type harness struct {
 	dir   string
 }
 
-func setup(t *testing.T, gateCfg policy.Config) *harness {
+func setup(t *testing.T, gateCfg policy.Config) *harness { return setupMode(t, gateCfg, false) }
+
+// setupMode builds the harness; remote=true runs the tools in remote mode
+// (forms on a public router, media as content).
+func setupMode(t *testing.T, gateCfg policy.Config, remoteMode bool) *harness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -67,7 +73,11 @@ func setup(t *testing.T, gateCfg policy.Config) *harness {
 		t.Fatal(err)
 	}
 	s := server.NewMCPServer("test", "0", server.WithToolCapabilities(false))
-	tools.New(nets, gate, filepath.Join(dir, "exports")).Register(s)
+	tl := tools.New(nets, gate, filepath.Join(dir, "exports"))
+	if remoteMode {
+		tl.SetRemote(remote.NewForms("https://mcp.example.test"))
+	}
+	tl.Register(s)
 	c, err := client.NewInProcessClient(s)
 	if err != nil {
 		t.Fatal(err)
@@ -393,5 +403,59 @@ func TestConcurrentSendsCannotBeatTheRateCap(t *testing.T) {
 	}
 	if sent != cfg.NewHourCap || len(h.fakes["alpha"].Sent()) != cfg.NewHourCap {
 		t.Fatalf("want exactly %d sends to get through, tool said %d, network got %d", cfg.NewHourCap, sent, len(h.fakes["alpha"].Sent()))
+	}
+}
+
+func TestRemoteModeMediaTravelsAsContent(t *testing.T) {
+	cfg := policy.DefaultConfig()
+	cfg.SendingEnabled = true
+	h := setupMode(t, cfg, true)
+	alpha := h.link("alpha", "me")
+	photo := []byte("\x89PNG\r\n\x1a\nremote-image-bytes")
+	h.fakes["alpha"].Receive(alpha, "c1", "friend", "Friend", "a photo", photo, false)
+	c := h.chatOn("alpha", "Chat c1")
+	var mid string
+	eventually(t, "image", func() bool {
+		text, _ := h.call("messages_read", map[string]any{"chat_id": c.ID})
+		if !strings.HasPrefix(text, "[") {
+			return false
+		}
+		m := decode[[]map[string]any](t, text)
+		if len(m) == 1 && m[0]["has_media"] == true {
+			mid = m[0]["message_id"].(string)
+			return true
+		}
+		return false
+	})
+
+	// Download: the image comes back inline, not as a server path.
+	req := mcp.CallToolRequest{}
+	req.Params.Name = "media_download"
+	req.Params.Arguments = map[string]any{"message_id": mid}
+	res, err := h.mcp.CallTool(h.ctx, req)
+	if err != nil || res.IsError {
+		t.Fatalf("media_download: %v %v", err, res)
+	}
+	img, ok := res.Content[1].(mcp.ImageContent)
+	if !ok {
+		t.Fatalf("want inline image, got %#v", res.Content)
+	}
+	if got, _ := base64.StdEncoding.DecodeString(img.Data); !bytes.Equal(got, photo) {
+		t.Fatalf("image bytes differ")
+	}
+	if strings.Contains(res.Content[0].(mcp.TextContent).Text, h.dir) {
+		t.Fatal("remote result leaked a server path")
+	}
+
+	// Upload: bytes in, file reaches the network; server paths are refused.
+	text, isErr := h.call("media_send", map[string]any{"chat_id": c.ID, "file_path": "/etc/hostname"})
+	if !isErr || !strings.Contains(text, "file_base64") {
+		t.Fatalf("remote mode read a server path: %v %s", isErr, text)
+	}
+	h.ok("media_send", map[string]any{"chat_id": c.ID, "file_name": "notes.txt",
+		"file_base64": base64.StdEncoding.EncodeToString([]byte("remote notes"))})
+	sent := h.fakes["alpha"].Sent()
+	if len(sent) != 1 || string(sent[0].Media) != "remote notes" || sent[0].FileName != "notes.txt" {
+		t.Fatalf("network received: %+v", sent)
 	}
 }
