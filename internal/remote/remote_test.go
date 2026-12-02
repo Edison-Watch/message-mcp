@@ -196,3 +196,19 @@ func TestConfigRequiresOwnerAllowlist(t *testing.T) {
 		t.Fatalf("config: %+v %v", c, err)
 	}
 }
+
+func TestMetadataURLsCoverPathIssuers(t *testing.T) {
+	got := metadataURLs("https://auth.example.com/api/auth")
+	want := []string{
+		"https://auth.example.com/.well-known/oauth-authorization-server/api/auth",
+		"https://auth.example.com/.well-known/openid-configuration/api/auth",
+		"https://auth.example.com/api/auth/.well-known/openid-configuration",
+		"https://auth.example.com/api/auth/.well-known/oauth-authorization-server",
+	}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v", got)
+	}
+	if got := metadataURLs("https://tenant.auth0.com/"); got[0] != "https://tenant.auth0.com/.well-known/oauth-authorization-server" || len(got) != 2 {
+		t.Fatalf("root issuer: %v", got)
+	}
+}

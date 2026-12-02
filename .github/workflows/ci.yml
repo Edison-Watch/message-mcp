@@ -26,6 +26,22 @@ jobs:
       - name: npm launcher syntax
         run: node --check npm/bin/message-mcp.js
 
+  auth:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: auth
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: auth/package-lock.json
+      - run: npm ci
+      - name: OAuth flow tests (DCR, PKCE, login, consent, JWT audience, refresh)
+        run: npm test
+
   build:
     needs: test
     uses: ./.github/workflows/build.yml

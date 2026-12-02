@@ -34,6 +34,46 @@ sign in to your provider gets a valid token; only listed subjects get access to 
 Any provider works if it (1) supports **Dynamic Client Registration** (Claude and ChatGPT register
 themselves) and (2) issues **JWT access tokens** whose `aud` is the MCP URL.
 
+### Bundled: Better Auth (`auth/`)
+
+`auth/` is a small self-hosted authorization server built on
+[Better Auth](https://www.better-auth.com) (`oauthProvider` + `jwt` + `cimd` plugins). It is made for
+exactly this: one owner, one resource.
+
+```
+Claude / ChatGPT / Cursor                auth/ (Better Auth)                     message-mcp
+        │  POST /mcp ───────────────────────────────────────────────────────────▶ 401 + resource_metadata
+        │  GET /.well-known/oauth-protected-resource ───────────────────────────▶ authorization_servers
+        │  POST /api/auth/oauth2/register  (DCR) ───▶ client_id
+        │  browser: /oauth2/authorize ─▶ /login ─▶ /consent ─▶ redirect with code
+        │  POST /oauth2/token (PKCE, resource) ─────▶ ES256 JWT  aud=<PUBLIC_URL>/mcp  sub=owner
+        │  POST /mcp  Bearer JWT ───────────────────────────────────────────────▶ verified via JWKS
+```
+
+- **Single owner:** the owner account is created on first boot from `OWNER_EMAIL` +
+  `OWNER_PASSWORD`; sign-up is closed at the router. The log prints the owner's user ID: put it in
+  message-mcp's `MESSAGE_MCP_ALLOWED_SUBJECTS`.
+- **Every client:** open DCR (with loopback redirects treated as native apps, for Claude Code and
+  Cursor), Client ID Metadata Documents, PKCE required. Clients that forget RFC 8707 `resource`
+  still get a token for the MCP URL, because it is the only resource.
+- **Tokens:** ES256 JWT access tokens, 1 hour, with refresh tokens. The session-JWT endpoint is
+  closed, so the only JWTs minted are audience-bound access tokens.
+- **Metadata** at `/.well-known/oauth-authorization-server/api/auth` (RFC 8414) and
+  `/api/auth/.well-known/openid-configuration`.
+
+| Variable | Required | Example |
+|---|---|---|
+| `AUTH_URL` | yes | `https://auth.example.com` (issuer becomes `<AUTH_URL>/api/auth`) |
+| `BETTER_AUTH_SECRET` | yes | `openssl rand -base64 32`, as a secret |
+| `MCP_RESOURCE` | yes | `<message-mcp PUBLIC_URL>/mcp` |
+| `OWNER_EMAIL` | yes | your email |
+| `OWNER_PASSWORD` | first boot | 12+ characters; can be removed after the owner exists |
+| `DATA_DIR` | no | `/data` (SQLite `auth.db`; mount a volume) |
+
+Then set message-mcp's `MESSAGE_MCP_OAUTH_ISSUER=<AUTH_URL>/api/auth`. Tests: `cd auth && npm test`.
+
+### Hosted providers
+
 - **WorkOS AuthKit**: built for MCP. Enable Dynamic Client Registration, set the resource /
   audience to `<PUBLIC_URL>/mcp`. Issuer = your AuthKit domain.
 - **Auth0**: create an API with identifier `<PUBLIC_URL>/mcp` (that becomes `aud`), enable
@@ -44,6 +84,12 @@ Your `sub` (for `ALLOWED_SUBJECTS`) is in the provider's user dashboard (WorkOS:
 Auth0: `user_id`, e.g. `google-oauth2|123...`).
 
 ## Railway
+
+Two services from this repo in one project:
+
+- **auth**: root directory `auth/` (its `Dockerfile`), volume at `/data`, health check `/healthz`,
+  variables from the table above.
+- **message-mcp**, set up as below.
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
    to leave out Telegram).

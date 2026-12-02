@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -76,9 +77,11 @@ func (c Config) metadataURL() string { return c.PublicURL + "/.well-known/oauth-
 
 // discoverJWKS finds the provider's signing keys from its OAuth or OIDC metadata.
 func discoverJWKS(ctx context.Context, issuer string) (string, error) {
-	base := strings.TrimRight(issuer, "/")
-	for _, path := range []string{"/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"} {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	for _, u := range metadataURLs(issuer) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			continue
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			continue
@@ -86,13 +89,34 @@ func discoverJWKS(ctx context.Context, issuer string) (string, error) {
 		var meta struct {
 			JWKSURI string `json:"jwks_uri"`
 		}
-		err = json.NewDecoder(resp.Body).Decode(&meta)
+		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&meta)
 		resp.Body.Close()
 		if err == nil && resp.StatusCode == http.StatusOK && meta.JWKSURI != "" {
 			return meta.JWKSURI, nil
 		}
 	}
 	return "", fmt.Errorf("could not discover jwks_uri from %s; set MESSAGE_MCP_OAUTH_JWKS_URL", issuer)
+}
+
+// metadataURLs lists where an issuer's metadata may live: RFC 8414 inserts
+// the well-known segment before the issuer's path; OIDC Discovery appends it.
+// Issuers with a path (Better Auth's https://host/api/auth) differ between
+// the two, so try both.
+func metadataURLs(issuer string) []string {
+	u, err := url.Parse(strings.TrimRight(issuer, "/"))
+	if err != nil {
+		return nil
+	}
+	origin, p := u.Scheme+"://"+u.Host, u.Path
+	urls := []string{origin + "/.well-known/oauth-authorization-server" + p}
+	if p != "" {
+		urls = append(urls, origin+"/.well-known/openid-configuration"+p)
+	}
+	urls = append(urls, origin+p+"/.well-known/openid-configuration")
+	if p != "" {
+		urls = append(urls, origin+p+"/.well-known/oauth-authorization-server")
+	}
+	return urls
 }
 
 // Authenticator validates bearer tokens.
@@ -153,7 +177,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			jwt.WithAudience(a.cfg.Audience),
 			jwt.WithExpirationRequired(),
 			jwt.WithLeeway(30*time.Second),
-			jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256"}),
+			jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256", "EdDSA"}),
 		)
 		if err != nil {
 			a.challenge(w, http.StatusUnauthorized, "invalid_token", "token is invalid or expired")
