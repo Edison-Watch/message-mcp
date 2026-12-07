@@ -18,6 +18,5 @@ COPY --from=build /out/message-mcp /usr/local/bin/message-mcp
 # non-root user could not write /data.
 ENV PORT=8080
 EXPOSE 8080
-VOLUME ["/data"]
 # All account sessions and messages live in /data: mount a persistent volume there.
 CMD ["sh", "-c", "exec message-mcp --data-dir /data --http :${PORT}"]
