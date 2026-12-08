@@ -52,6 +52,11 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 			return nil, err
 		}
 	}
+	// Import recent history at login (mautrix ships with backfill off). Without
+	// this, WhatsApp's one-time history sync at pairing is discarded and chats
+	// only appear once a new message arrives.
+	cfg.Backfill.Enabled = true
+	cfg.Backfill.MaxInitialMessages = 50
 	cfg.Bridge.Backfill = cfg.Backfill
 	all := &bridgeconfig.Permissions{SendEvents: true, Commands: true, Login: true, Admin: true}
 	cfg.Bridge.Permissions = bridgeconfig.PermissionConfig{"*": all}
