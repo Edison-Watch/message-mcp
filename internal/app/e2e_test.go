@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -457,5 +458,44 @@ func TestRemoteModeMediaTravelsAsContent(t *testing.T) {
 	sent := h.fakes["alpha"].Sent()
 	if len(sent) != 1 || string(sent[0].Media) != "remote notes" || sent[0].FileName != "notes.txt" {
 		t.Fatalf("network received: %+v", sent)
+	}
+}
+
+// The SealGate catalog entry must name exactly the tools the remote server
+// registers: a tool missing from it gets SealGate's protective defaults, a
+// stale one is a review that no longer applies.
+func TestSealGateCatalogMatchesRemoteTools(t *testing.T) {
+	h := setupMode(t, policy.DefaultConfig(), true)
+	res, err := h.mcp.ListTools(h.ctx, mcp.ListToolsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var served []string
+	for _, tl := range res.Tools {
+		served = append(served, tl.Name)
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "sealgate", "catalog-entry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry struct {
+		ID    string                     `json:"id"`
+		Auth  string                     `json:"auth"`
+		Tools map[string]json.RawMessage `json:"tools_configurations"`
+	}
+	if err = json.Unmarshal(raw, &entry); err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for name := range entry.Tools {
+		listed = append(listed, name)
+	}
+	slices.Sort(served)
+	slices.Sort(listed)
+	if !slices.Equal(served, listed) {
+		t.Fatalf("catalog tools differ from served tools:\n served: %v\n listed: %v", served, listed)
+	}
+	if entry.Auth != "edison-jwt" || entry.ID != "message-mcp" {
+		t.Fatalf("catalog id/auth: %q %q (id must equal the default EDISON_JWT_AUDIENCE)", entry.ID, entry.Auth)
 	}
 }

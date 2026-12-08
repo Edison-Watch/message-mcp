@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -24,10 +26,14 @@ type fixture struct {
 	srv  *httptest.Server
 	cfg  Config
 	key  *rsa.PrivateKey
-	hits map[string]int
+	auth *Authenticator
 }
 
-func newFixture(t *testing.T) *fixture {
+func (f *fixture) authHook(fn func(*Authenticator)) { fn(f.auth) }
+
+func newFixture(t *testing.T) *fixture { return newFixtureMode(t, ModeOAuth) }
+
+func newFixtureMode(t *testing.T, mode string) *fixture {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -41,10 +47,13 @@ func newFixture(t *testing.T) *fixture {
 	var h http.Handler
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(f.srv.Close)
-	f.cfg = Config{PublicURL: f.srv.URL, Issuer: "https://issuer.example/", Subjects: []string{owner}}
+	f.cfg = Config{Mode: mode, PublicURL: f.srv.URL, Issuer: "https://issuer.example/", Subjects: []string{owner}}
 	f.cfg.Audience = f.cfg.ResourceURL()
-	auth := NewAuthenticatorWithKeyfunc(f.cfg, func(*jwt.Token) (any, error) { return &key.PublicKey, nil })
-	h = Handler(s, auth, NewForms(f.cfg.PublicURL))
+	if mode == ModeEdisonJWT {
+		f.cfg.Issuer, f.cfg.Audience = defaultEdisonIssuer, defaultEdisonAudience
+	}
+	f.auth = NewAuthenticatorWithKeyfunc(f.cfg, func(*jwt.Token) (any, error) { return &key.PublicKey, nil })
+	h = Handler(s, f.auth, NewForms(f.cfg.PublicURL))
 	return f
 }
 
@@ -57,7 +66,9 @@ func (f *fixture) token(t *testing.T, mutate func(*jwt.RegisteredClaims)) string
 	if mutate != nil {
 		mutate(&c)
 	}
-	s, err := jwt.NewWithClaims(jwt.SigningMethodRS256, c).SignedString(f.key)
+	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+	tok.Header["kid"] = "k1"
+	s, err := tok.SignedString(f.key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +190,7 @@ func TestFormsAreMountedOnlyWhileOpen(t *testing.T) {
 }
 
 func TestConfigRequiresOwnerAllowlist(t *testing.T) {
+	t.Setenv("MESSAGE_MCP_AUTH_MODE", "oauth")
 	t.Setenv("MESSAGE_MCP_PUBLIC_URL", "https://mm.example.com")
 	t.Setenv("MESSAGE_MCP_OAUTH_ISSUER", "https://issuer.example/")
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "")
@@ -210,5 +222,83 @@ func TestMetadataURLsCoverPathIssuers(t *testing.T) {
 	}
 	if got := metadataURLs("https://tenant.auth0.com/"); got[0] != "https://tenant.auth0.com/.well-known/oauth-authorization-server" || len(got) != 2 {
 		t.Fatalf("root issuer: %v", got)
+	}
+}
+
+// SealGate (edison-jwt): the gateway injects a per-user RS256 JWT; there is no
+// OAuth discovery and no login page on this server.
+func TestEdisonJWTMode(t *testing.T) {
+	f := newFixtureMode(t, ModeEdisonJWT)
+	var rejected []string
+	f.authHook(func(a *Authenticator) { a.OnRejectedSubject = func(s string) { rejected = append(rejected, s) } })
+
+	resp := f.post(t, "")
+	if resp.StatusCode != 401 || strings.Contains(resp.Header.Get("WWW-Authenticate"), "resource_metadata") {
+		t.Fatalf("no-token challenge: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+	if r, _ := http.Get(f.srv.URL + "/.well-known/oauth-protected-resource"); r.StatusCode != 404 {
+		t.Fatalf("oauth metadata served in edison-jwt mode: %d", r.StatusCode)
+	}
+	if got := f.post(t, f.token(t, nil)).StatusCode; got != 200 {
+		t.Fatalf("SealGate token for the owner: %d", got)
+	}
+
+	noKid, _ := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.RegisteredClaims{
+		Issuer: f.cfg.Issuer, Subject: owner, Audience: jwt.ClaimStrings{f.cfg.Audience},
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	}).SignedString(f.key)
+	ecKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	es := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.RegisteredClaims{
+		Issuer: f.cfg.Issuer, Subject: owner, Audience: jwt.ClaimStrings{f.cfg.Audience},
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+	})
+	es.Header["kid"] = "k1"
+	esTok, _ := es.SignedString(ecKey)
+	cases := map[string]struct {
+		token string
+		want  int
+	}{
+		"no kid":                    {noKid, 401},
+		"not RS256":                 {esTok, 401},
+		"audience is the URL":       {f.token(t, func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{f.srv.URL + "/mcp"} }), 401},
+		"another server's audience": {f.token(t, func(c *jwt.RegisteredClaims) { c.Audience = jwt.ClaimStrings{"reddit"} }), 401},
+		"other issuer":              {f.token(t, func(c *jwt.RegisteredClaims) { c.Issuer = "https://evil.example" }), 401},
+		"no subject":                {f.token(t, func(c *jwt.RegisteredClaims) { c.Subject = "" }), 401},
+		"another SealGate user":     {f.token(t, func(c *jwt.RegisteredClaims) { c.Subject = "user_colleague" }), 403},
+	}
+	for name, c := range cases {
+		if got := f.post(t, c.token).StatusCode; got != c.want {
+			t.Errorf("%s: status %d, want %d", name, got, c.want)
+		}
+	}
+	if len(rejected) != 1 || rejected[0] != "user_colleague" {
+		t.Fatalf("rejected subjects logged: %v", rejected)
+	}
+}
+
+func TestEdisonJWTConfigDefaults(t *testing.T) {
+	t.Setenv("MESSAGE_MCP_AUTH_MODE", "")
+	t.Setenv("MESSAGE_MCP_PUBLIC_URL", "https://mm.example.com")
+	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", owner)
+	for _, k := range []string{"EDISON_JWT_ISSUER", "EDISON_JWT_AUDIENCE", "EDISON_JWKS_URL", "MESSAGE_MCP_OAUTH_ISSUER"} {
+		t.Setenv(k, "")
+	}
+	c, err := ConfigFromEnv()
+	if err != nil || c.Mode != ModeEdisonJWT || c.Issuer != "https://demo-dashboard.sealgate.ai" ||
+		c.Audience != "message-mcp" || c.JWKSURL != "https://demo-dashboard.sealgate.ai/.well-known/jwks.json" {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	t.Setenv("EDISON_JWT_AUDIENCE", "messages")
+	if c, _ = ConfigFromEnv(); c.Audience != "messages" {
+		t.Fatalf("audience override: %+v", c)
+	}
+	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "")
+	if _, err = ConfigFromEnv(); err == nil {
+		t.Fatal("edison-jwt started without an owner allowlist")
+	}
+	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", owner)
+	t.Setenv("MESSAGE_MCP_AUTH_MODE", "open")
+	if _, err = ConfigFromEnv(); err == nil {
+		t.Fatal("accepted an unknown auth mode")
 	}
 }

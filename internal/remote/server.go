@@ -48,16 +48,18 @@ func (f *Forms) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r)
 }
 
-// Handler builds the public router: /mcp (OAuth-protected), resource
-// metadata, login forms and a health check.
+// Handler builds the public router: /mcp (JWT-protected), resource metadata
+// (oauth mode only), login forms and a health check.
 func Handler(mcp *server.MCPServer, auth *Authenticator, forms *Forms) http.Handler {
 	mux := http.NewServeMux()
 	stream := server.NewStreamableHTTPServer(mcp, server.WithEndpointPath("/mcp"), server.WithHeartbeatInterval(25*time.Second))
 	mux.Handle("/mcp", auth.Middleware(stream))
-	meta := auth.MetadataHandler()
-	// RFC 9728: clients may query the root form or the path-suffixed form.
-	mux.Handle("GET /.well-known/oauth-protected-resource", meta)
-	mux.Handle("GET /.well-known/oauth-protected-resource/mcp", meta)
+	if auth.Mode() == ModeOAuth {
+		meta := auth.MetadataHandler()
+		// RFC 9728: clients may query the root form or the path-suffixed form.
+		mux.Handle("GET /.well-known/oauth-protected-resource", meta)
+		mux.Handle("GET /.well-known/oauth-protected-resource/mcp", meta)
+	}
 	mux.Handle("/login/", forms)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return mux

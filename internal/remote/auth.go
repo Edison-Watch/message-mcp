@@ -1,7 +1,14 @@
-// Package remote serves message-mcp over HTTPS (MCP Streamable HTTP) with
-// OAuth 2.1 bearer-token auth, following the MCP authorization spec: this
-// server is a resource server; any OAuth/OIDC provider that supports dynamic
-// client registration (WorkOS AuthKit, Auth0, ...) is the authorization server.
+// Package remote serves message-mcp over HTTPS (MCP Streamable HTTP).
+//
+// Two auth modes, both "verify a JWT against a JWKS":
+//
+//   - edison-jwt (default): the SealGate fleet convention. SealGate mints a
+//     short-lived per-user RS256 JWT and injects it on every proxied call, so
+//     there is no login page or consent screen here. Same env names and claims
+//     as the first-party fleet (Edison-Watch/custom-mcps shared/auth).
+//   - oauth: the MCP authorization spec, for direct clients (Claude.ai,
+//     ChatGPT, ...). This server is the resource server; any OAuth provider
+//     with dynamic client registration is the authorization server.
 package remote
 
 import (
@@ -21,8 +28,22 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
+// Auth modes.
+const (
+	ModeEdisonJWT = "edison-jwt"
+	ModeOAuth     = "oauth"
+)
+
+// SealGate's fleet defaults (Edison-Watch/custom-mcps servers/*/wrangler.jsonc).
+const (
+	defaultEdisonIssuer   = "https://demo-dashboard.sealgate.ai"
+	defaultEdisonJWKS     = defaultEdisonIssuer + "/.well-known/jwks.json"
+	defaultEdisonAudience = "message-mcp"
+)
+
 // Config is read from the environment in remote mode.
 type Config struct {
+	Mode      string   // ModeEdisonJWT or ModeOAuth
 	PublicURL string   // https://message-mcp.example.com (no trailing slash)
 	Issuer    string   // OAuth issuer, e.g. https://example.authkit.app or https://tenant.us.auth0.com/
 	Audience  string   // expected "aud"; defaults to the MCP resource URL (PublicURL + "/mcp")
@@ -41,31 +62,56 @@ func splitList(v string) []string {
 	return out
 }
 
-// ConfigFromEnv reads MESSAGE_MCP_PUBLIC_URL, MESSAGE_MCP_OAUTH_ISSUER,
-// MESSAGE_MCP_OAUTH_AUDIENCE, MESSAGE_MCP_OAUTH_JWKS_URL,
-// MESSAGE_MCP_ALLOWED_SUBJECTS and MESSAGE_MCP_OAUTH_SCOPES.
+// ConfigFromEnv reads the remote settings.
+//
+// Always: MESSAGE_MCP_PUBLIC_URL, MESSAGE_MCP_ALLOWED_SUBJECTS, and
+// MESSAGE_MCP_AUTH_MODE (edison-jwt, the default, or oauth).
+//
+// edison-jwt: EDISON_JWT_ISSUER, EDISON_JWT_AUDIENCE, EDISON_JWKS_URL, named as
+// in the fleet; each defaults to SealGate's values.
+//
+// oauth: MESSAGE_MCP_OAUTH_ISSUER (required), MESSAGE_MCP_OAUTH_AUDIENCE,
+// MESSAGE_MCP_OAUTH_JWKS_URL, MESSAGE_MCP_OAUTH_SCOPES.
 func ConfigFromEnv() (Config, error) {
+	env := func(k, def string) string {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+		return def
+	}
 	c := Config{
+		Mode:      strings.ToLower(env("MESSAGE_MCP_AUTH_MODE", ModeEdisonJWT)),
 		PublicURL: strings.TrimRight(os.Getenv("MESSAGE_MCP_PUBLIC_URL"), "/"),
-		Issuer:    os.Getenv("MESSAGE_MCP_OAUTH_ISSUER"),
-		Audience:  os.Getenv("MESSAGE_MCP_OAUTH_AUDIENCE"),
-		JWKSURL:   os.Getenv("MESSAGE_MCP_OAUTH_JWKS_URL"),
 		Subjects:  splitList(os.Getenv("MESSAGE_MCP_ALLOWED_SUBJECTS")),
-		Scopes:    splitList(os.Getenv("MESSAGE_MCP_OAUTH_SCOPES")),
 	}
 	if u, err := url.Parse(c.PublicURL); err != nil || u.Scheme != "https" || u.Host == "" {
 		return c, errors.New("MESSAGE_MCP_PUBLIC_URL must be the server's https:// URL")
 	}
-	if c.Issuer == "" {
-		return c, errors.New("MESSAGE_MCP_OAUTH_ISSUER is required (your OAuth provider's issuer URL)")
+	switch c.Mode {
+	case ModeEdisonJWT:
+		c.Issuer = env("EDISON_JWT_ISSUER", defaultEdisonIssuer)
+		c.Audience = env("EDISON_JWT_AUDIENCE", defaultEdisonAudience)
+		c.JWKSURL = env("EDISON_JWKS_URL", defaultEdisonJWKS)
+	case ModeOAuth:
+		c.Issuer = os.Getenv("MESSAGE_MCP_OAUTH_ISSUER")
+		c.Audience = os.Getenv("MESSAGE_MCP_OAUTH_AUDIENCE")
+		c.JWKSURL = os.Getenv("MESSAGE_MCP_OAUTH_JWKS_URL")
+		c.Scopes = splitList(os.Getenv("MESSAGE_MCP_OAUTH_SCOPES"))
+		if c.Issuer == "" {
+			return c, errors.New("MESSAGE_MCP_OAUTH_ISSUER is required in oauth mode (your OAuth provider's issuer URL)")
+		}
+		if c.Audience == "" {
+			c.Audience = c.ResourceURL()
+		}
+	default:
+		return c, fmt.Errorf("MESSAGE_MCP_AUTH_MODE must be %q or %q, not %q", ModeEdisonJWT, ModeOAuth, c.Mode)
 	}
 	if len(c.Subjects) == 0 {
-		// Without an allowlist, anyone who can sign up with the provider would
-		// get a valid token for this account's messages.
-		return c, errors.New("MESSAGE_MCP_ALLOWED_SUBJECTS is required: the OAuth subject IDs allowed to use this server")
-	}
-	if c.Audience == "" {
-		c.Audience = c.ResourceURL()
+		// Without an allowlist, anyone the issuer vouches for (every SealGate
+		// user, or anyone who can sign up with the provider) would get this
+		// account's messages. A rejected caller's subject is logged, so the
+		// owner can find theirs by trying once.
+		return c, errors.New("MESSAGE_MCP_ALLOWED_SUBJECTS is required: the token subjects (user IDs) allowed to use this server")
 	}
 	return c, nil
 }
@@ -123,6 +169,34 @@ func metadataURLs(issuer string) []string {
 type Authenticator struct {
 	cfg     Config
 	keyfunc jwt.Keyfunc
+	// OnRejectedSubject, if set, is told the subject of a valid token that is
+	// not on the allowlist (so the owner can find their ID in the logs).
+	OnRejectedSubject func(sub string)
+}
+
+func (a *Authenticator) parserOptions() []jwt.ParserOption {
+	opts := []jwt.ParserOption{
+		jwt.WithIssuer(a.cfg.Issuer),
+		jwt.WithAudience(a.cfg.Audience),
+		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(60 * time.Second),
+	}
+	if a.cfg.Mode == ModeEdisonJWT {
+		// The fleet contract pins RS256 (no alg confusion).
+		return append(opts, jwt.WithValidMethods([]string{"RS256"}))
+	}
+	return append(opts, jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256", "EdDSA"}))
+}
+
+// kidRequired wraps a keyfunc so tokens without a key ID are refused: SealGate
+// always sets kid, and matching on it exactly avoids trying every key.
+func kidRequired(kf jwt.Keyfunc) jwt.Keyfunc {
+	return func(t *jwt.Token) (any, error) {
+		if kid, _ := t.Header["kid"].(string); kid == "" {
+			return nil, errors.New("token has no kid")
+		}
+		return kf(t)
+	}
 }
 
 func NewAuthenticator(ctx context.Context, cfg Config) (*Authenticator, error) {
@@ -137,13 +211,20 @@ func NewAuthenticator(ctx context.Context, cfg Config) (*Authenticator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load signing keys from %s: %w", jwksURL, err)
 	}
-	return &Authenticator{cfg: cfg, keyfunc: kf.Keyfunc}, nil
+	return NewAuthenticatorWithKeyfunc(cfg, kf.Keyfunc), nil
 }
 
-// NewAuthenticatorWithKeyfunc is for tests.
+// NewAuthenticatorWithKeyfunc builds an Authenticator over a given key source
+// (tests pass a fixed key).
 func NewAuthenticatorWithKeyfunc(cfg Config, kf jwt.Keyfunc) *Authenticator {
+	if cfg.Mode == ModeEdisonJWT {
+		kf = kidRequired(kf)
+	}
 	return &Authenticator{cfg: cfg, keyfunc: kf}
 }
+
+// Mode reports the configured auth mode.
+func (a *Authenticator) Mode() string { return a.cfg.Mode }
 
 type ctxKey struct{}
 
@@ -154,9 +235,17 @@ func Subject(ctx context.Context) string {
 }
 
 func (a *Authenticator) challenge(w http.ResponseWriter, status int, code, desc string) {
-	v := fmt.Sprintf(`Bearer resource_metadata=%q`, a.cfg.metadataURL())
+	// Only oauth mode points clients at an authorization server; under
+	// edison-jwt the gateway supplies the token and there is nothing to discover.
+	v := "Bearer"
+	if a.cfg.Mode == ModeOAuth {
+		v += fmt.Sprintf(` resource_metadata=%q`, a.cfg.metadataURL())
+		if code != "" {
+			v += ","
+		}
+	}
 	if code != "" {
-		v += fmt.Sprintf(`, error=%q, error_description=%q`, code, desc)
+		v += fmt.Sprintf(` error=%q, error_description=%q`, code, desc)
 	}
 	w.Header().Set("WWW-Authenticate", v)
 	http.Error(w, desc, status)
@@ -172,18 +261,15 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		claims := jwt.RegisteredClaims{}
-		_, err := jwt.ParseWithClaims(raw, &claims, a.keyfunc,
-			jwt.WithIssuer(a.cfg.Issuer),
-			jwt.WithAudience(a.cfg.Audience),
-			jwt.WithExpirationRequired(),
-			jwt.WithLeeway(30*time.Second),
-			jwt.WithValidMethods([]string{"RS256", "RS384", "RS512", "ES256", "ES384", "PS256", "EdDSA"}),
-		)
-		if err != nil {
+		_, err := jwt.ParseWithClaims(raw, &claims, a.keyfunc, a.parserOptions()...)
+		if err != nil || claims.Subject == "" {
 			a.challenge(w, http.StatusUnauthorized, "invalid_token", "token is invalid or expired")
 			return
 		}
 		if !slices.Contains(a.cfg.Subjects, claims.Subject) {
+			if a.OnRejectedSubject != nil {
+				a.OnRejectedSubject(claims.Subject)
+			}
 			a.challenge(w, http.StatusForbidden, "insufficient_scope", "this account is not allowed to use this server")
 			return
 		}

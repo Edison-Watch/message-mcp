@@ -1,78 +1,69 @@
 # Remote MCP (hosted, single owner)
 
-The same binary serves MCP over **Streamable HTTP** with `--http`, for clients that can't run a
-local process (ChatGPT, Claude.ai) or when you want it always on. Auth is **OAuth 2.1** per the
-MCP authorization spec: this server is the *resource server*; your OAuth provider is the
-*authorization server*.
+The same binary serves MCP over **Streamable HTTP** with `--http`, so it can run always-on in the
+cloud. The stdio server (the default, no `--http`) is unchanged and needs none of this.
+
+Two auth modes, chosen with `MESSAGE_MCP_AUTH_MODE`. Both verify a signed JWT against the issuer's
+public keys and admit only the owner's subject.
+
+| Mode | For | How the caller gets a token |
+|---|---|---|
+| `edison-jwt` (default) | SealGate | SealGate signs a short-lived per-user JWT and attaches it to every call. No login page, no consent screen. Same contract as the first-party fleet in [Edison-Watch/custom-mcps](https://github.com/Edison-Watch/custom-mcps) (`shared/auth`). |
+| `oauth` | Claude.ai, ChatGPT, Cursor directly | MCP authorization spec: this server is the resource server, your OAuth provider (WorkOS, Auth0, ...) is the authorization server. |
 
 ```
-client ──HTTPS──▶ /mcp (Bearer JWT checked: signature, issuer, audience, expiry, owner)
-                  /.well-known/oauth-protected-resource  → tells clients which provider to use
-                  /login/<one-time token>                 → cookie / password forms for linking
-                  /healthz
+                       ┌──────────── edison-jwt (default) ────────────┐
+ agent ──▶ SealGate ──▶│ /mcp  Bearer RS256 JWT                       │
+           (signed in) │   iss = https://demo-dashboard.sealgate.ai   │
+                       │   aud = message-mcp     sub = owner          │
+                       │   verified via SealGate's /.well-known/jwks  │
+                       └──────────────────────────────────────────────┘
+ every mode:  /login/<one-time token>  cookie / password forms for linking accounts
+              /healthz
 ```
 
-**Single owner:** the server refuses to start without `MESSAGE_MCP_ALLOWED_SUBJECTS`. Anyone who can
-sign in to your provider gets a valid token; only listed subjects get access to your accounts.
+**Single owner:** the server refuses to start without `MESSAGE_MCP_ALLOWED_SUBJECTS`. Every SealGate
+user (or anyone your OAuth provider signs in) can present a valid token; only listed subjects get
+your accounts. Others get 403, and their subject is logged
+(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`), which is how you find your own:
+call the server once through SealGate, copy the subject from the log, set it, redeploy.
 
 ## Environment
 
-| Variable | Required | Example |
+| Variable | Mode | Default / example |
 |---|---|---|
-| `MESSAGE_MCP_PUBLIC_URL` | yes | `https://messages.example.com` |
-| `MESSAGE_MCP_OAUTH_ISSUER` | yes | `https://your-app.authkit.app` or `https://tenant.us.auth0.com/` (exactly as in tokens' `iss`) |
-| `MESSAGE_MCP_ALLOWED_SUBJECTS` | yes | your user's `sub`, comma-separated if several |
-| `MESSAGE_MCP_DATA_KEY` | yes (servers) | `openssl rand -base64 32`, stored as a secret |
-| `MESSAGE_MCP_OAUTH_AUDIENCE` | no | defaults to `<PUBLIC_URL>/mcp` |
-| `MESSAGE_MCP_OAUTH_JWKS_URL` | no | discovered from the issuer's metadata |
-| `MESSAGE_MCP_OAUTH_SCOPES` | no | advertised in metadata |
+| `MESSAGE_MCP_PUBLIC_URL` | all, required | `https://messages.example.com` |
+| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, required | owner's `sub`, comma-separated if several |
+| `MESSAGE_MCP_DATA_KEY` | all, required on servers | `openssl rand -base64 32`, as a secret |
+| `MESSAGE_MCP_AUTH_MODE` | all | `edison-jwt` |
+| `EDISON_JWT_ISSUER` | edison-jwt | `https://demo-dashboard.sealgate.ai` |
+| `EDISON_JWT_AUDIENCE` | edison-jwt | `message-mcp` (the catalog id) |
+| `EDISON_JWKS_URL` | edison-jwt | `https://demo-dashboard.sealgate.ai/.well-known/jwks.json` |
+| `MESSAGE_MCP_OAUTH_ISSUER` | oauth, required | `https://your-app.authkit.app` (exactly as in tokens' `iss`) |
+| `MESSAGE_MCP_OAUTH_AUDIENCE` | oauth | `<PUBLIC_URL>/mcp` |
+| `MESSAGE_MCP_OAUTH_JWKS_URL` | oauth | discovered from the issuer's metadata |
+| `MESSAGE_MCP_OAUTH_SCOPES` | oauth | advertised in metadata |
 | `MESSAGE_MCP_TELEGRAM_API_ID` / `_API_HASH` | for Telegram | from my.telegram.org |
-| `MESSAGE_MCP_SENDING` | no | `off` disables all sends |
+| `MESSAGE_MCP_SENDING` | all | `off` disables all sends |
 
-## OAuth provider
+The `EDISON_*` names and values match the fleet servers' `wrangler.jsonc`.
 
-Any provider works if it (1) supports **Dynamic Client Registration** (Claude and ChatGPT register
-themselves) and (2) issues **JWT access tokens** whose `aud` is the MCP URL.
+## SealGate (edison-jwt)
 
-### Bundled: Better Auth (`auth/`)
+SealGate only mints these tokens for catalog servers marked `"auth": "edison-jwt"`. The entry is in
+[`sealgate/catalog-entry.json`](../sealgate/catalog-entry.json) with its icon. It is the
+[fleet catalog schema](https://github.com/Edison-Watch/custom-mcps/blob/main/shared/catalog/schema.json)'s
+shape, with reviewed per-tool ACLs. To publish it, copy both files to
+`servers/message-mcp/` in custom-mcps. The catalog `id` must equal `EDISON_JWT_AUDIENCE`.
 
-`auth/` is a small self-hosted authorization server built on
-[Better Auth](https://www.better-auth.com) (`oauthProvider` + `jwt` + `cimd` plugins). It is made for
-exactly this: one owner, one resource.
+Registering the URL as a plain custom MCP (the dashboard's *Add MCP*) uses OAuth discovery instead,
+which this mode deliberately does not offer.
 
-```
-Claude / ChatGPT / Cursor                auth/ (Better Auth)                     message-mcp
-        │  POST /mcp ───────────────────────────────────────────────────────────▶ 401 + resource_metadata
-        │  GET /.well-known/oauth-protected-resource ───────────────────────────▶ authorization_servers
-        │  POST /api/auth/oauth2/register  (DCR) ───▶ client_id
-        │  browser: /oauth2/authorize ─▶ /login ─▶ /consent ─▶ redirect with code
-        │  POST /oauth2/token (PKCE, resource) ─────▶ ES256 JWT  aud=<PUBLIC_URL>/mcp  sub=owner
-        │  POST /mcp  Bearer JWT ───────────────────────────────────────────────▶ verified via JWKS
-```
+## OAuth (direct clients)
 
-- **Single owner:** the owner account is created on first boot from `OWNER_EMAIL` +
-  `OWNER_PASSWORD`; sign-up is closed at the router. The log prints the owner's user ID: put it in
-  message-mcp's `MESSAGE_MCP_ALLOWED_SUBJECTS`.
-- **Every client:** open DCR (with loopback redirects treated as native apps, for Claude Code and
-  Cursor), Client ID Metadata Documents, PKCE required. Clients that forget RFC 8707 `resource`
-  still get a token for the MCP URL, because it is the only resource.
-- **Tokens:** ES256 JWT access tokens, 1 hour, with refresh tokens. The session-JWT endpoint is
-  closed, so the only JWTs minted are audience-bound access tokens.
-- **Metadata** at `/.well-known/oauth-authorization-server/api/auth` (RFC 8414) and
-  `/api/auth/.well-known/openid-configuration`.
-
-| Variable | Required | Example |
-|---|---|---|
-| `AUTH_URL` | yes | `https://auth.example.com` (issuer becomes `<AUTH_URL>/api/auth`) |
-| `BETTER_AUTH_SECRET` | yes | `openssl rand -base64 32`, as a secret |
-| `MCP_RESOURCE` | yes | `<message-mcp PUBLIC_URL>/mcp` |
-| `OWNER_EMAIL` | yes | your email |
-| `OWNER_PASSWORD` | first boot | 12+ characters; can be removed after the owner exists |
-| `DATA_DIR` | no | `/data` (SQLite `auth.db`; mount a volume) |
-
-Then set message-mcp's `MESSAGE_MCP_OAUTH_ISSUER=<AUTH_URL>/api/auth`. Tests: `cd auth && npm test`.
-
-### Hosted providers
+Set `MESSAGE_MCP_AUTH_MODE=oauth`. Any provider works if it (1) supports **Dynamic Client
+Registration** (Claude and ChatGPT register themselves) and (2) issues **JWT access tokens** whose
+`aud` is the MCP URL.
 
 - **WorkOS AuthKit**: built for MCP. Enable Dynamic Client Registration, set the resource /
   audience to `<PUBLIC_URL>/mcp`. Issuer = your AuthKit domain.
@@ -80,16 +71,10 @@ Then set message-mcp's `MESSAGE_MCP_OAUTH_ISSUER=<AUTH_URL>/api/auth`. Tests: `c
   *OIDC Dynamic Application Registration*, promote your login connection to domain level, and set
   the API as the tenant's default audience so DCR clients get JWTs for it.
 
-Your `sub` (for `ALLOWED_SUBJECTS`) is in the provider's user dashboard (WorkOS: user ID;
-Auth0: `user_id`, e.g. `google-oauth2|123...`).
+In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC 9728) and answers
+401 with `WWW-Authenticate: Bearer resource_metadata=...` so clients can find the provider.
 
 ## Railway
-
-Two services from this repo in one project:
-
-- **auth**: root directory `auth/` (its `Dockerfile`), volume at `/data`, health check `/healthz`,
-  variables from the table above.
-- **message-mcp**, set up as below.
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
    to leave out Telegram).
@@ -99,7 +84,7 @@ Two services from this repo in one project:
 5. Enable **static outbound IPs** (Pro plan) so networks see one stable IP.
 6. Health check path: `/healthz`.
 
-## Connecting clients
+## Connecting clients (oauth mode)
 
 - **Claude.ai / Claude Desktop**: Settings → Connectors → Add custom connector → `<PUBLIC_URL>/mcp`.
 - **ChatGPT**: Settings → Connectors (developer mode) → add `<PUBLIC_URL>/mcp`.

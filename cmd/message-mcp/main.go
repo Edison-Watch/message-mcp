@@ -100,7 +100,7 @@ func migrateLegacyDB(dataDir string) {
 }
 
 func run(dataDir, only, httpAddr string) error {
-	// Remote mode: check the OAuth config before starting anything.
+	// Remote mode: check the auth config before starting anything.
 	var remoteCfg remote.Config
 	if httpAddr != "" {
 		var err error
@@ -184,12 +184,16 @@ func run(dataDir, only, httpAddr string) error {
 	}
 	auth, err := remote.NewAuthenticator(ctx, remoteCfg)
 	if err != nil {
-		return fmt.Errorf("oauth: %w", err)
+		return fmt.Errorf("auth (%s): %w", remoteCfg.Mode, err)
+	}
+	auth.OnRejectedSubject = func(sub string) {
+		log.Warn().Str("subject", sub).Msg("Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS; add it there if this is you")
 	}
 	forms := remote.NewForms(remoteCfg.PublicURL)
 	t.SetRemote(forms) // before Register: tool descriptions differ in remote mode
 	t.Register(s)
-	log.Info().Str("addr", httpAddr).Str("public_url", remoteCfg.PublicURL).Str("issuer", remoteCfg.Issuer).
+	log.Info().Str("addr", httpAddr).Str("public_url", remoteCfg.PublicURL).Str("auth", remoteCfg.Mode).
+		Str("issuer", remoteCfg.Issuer).Str("audience", remoteCfg.Audience).
 		Int("networks", len(nets)).Msg("Serving MCP over Streamable HTTP")
 	return remote.Serve(ctx, httpAddr, remote.Handler(s, auth, forms))
 }
