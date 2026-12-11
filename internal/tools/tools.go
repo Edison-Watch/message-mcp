@@ -46,6 +46,7 @@ type Net struct {
 	Note string
 	// See networks.Def.
 	BrowserFlow, PasswordFlow, PasswordNote string
+	BrowserExtractJS                        string
 	Advanced                                []string
 	Bridge                                  *bridgev2.Bridge
 	MC                                      *mcpbridge.Connector
@@ -311,6 +312,8 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		return errResult("could not start %s login (flow %q): %v", n.ID, flow, err)
 	}
 	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
+	// Connectors log through the context; without a logger their warnings vanish.
+	loginCtx = n.Bridge.Log.With().Str("login_network", n.ID).Logger().WithContext(loginCtx)
 	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser}
 	ls := t.login
 	t.mu.Unlock()

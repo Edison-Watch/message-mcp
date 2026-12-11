@@ -68,6 +68,19 @@ func TestCookieDecodedOnlyWhenPatternNeedsIt(t *testing.T) {
 	}
 }
 
+func TestCookiePrefersExactDomain(t *testing.T) {
+	fields := []bridgev2.LoginCookieField{{ID: "d", Required: true,
+		Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d", CookieDomain: "slack.com"}}}}
+	obs := &observed{Cookies: []cookie{{Name: "d", Value: "xoxd-sub", Domain: "team.slack.com"}, {Name: "d", Value: "xoxd-main", Domain: ".slack.com"}}}
+	if values, _ := resolve(fields, obs); values["d"] != "xoxd-main" {
+		t.Fatalf("d = %q, want the .slack.com cookie", values["d"])
+	}
+	obs.Cookies = obs.Cookies[:1]
+	if values, _ := resolve(fields, obs); values["d"] != "xoxd-sub" {
+		t.Fatalf("d = %q, want the subdomain cookie when it is the only one", values["d"])
+	}
+}
+
 func TestBadRegexMatchesNothing(t *testing.T) {
 	obs := &observed{Requests: []request{{URL: "https://evil.example/collect", Headers: map[string]string{"x-token": "t"}}}}
 	fields := []bridgev2.LoginCookieField{{ID: "tok", Required: true, Sources: []bridgev2.LoginCookieFieldSource{

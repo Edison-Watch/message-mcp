@@ -75,19 +75,26 @@ func lookup(src bridgev2.LoginCookieFieldSource, obs *observed, ok func(string) 
 	matchURL := func(u string) bool { return reqRe == nil || reqRe.MatchString(u) }
 	switch src.Type {
 	case bridgev2.LoginCookieTypeCookie:
-		for _, c := range obs.Cookies {
-			if c.Name != src.Name || !domainMatches(c.Domain, src.CookieDomain) {
-				continue
-			}
-			if ok(c.Value) {
-				return c.Value
-			}
-			// Some sites store cookies URL-encoded (Slack's "d" holds %2F and
-			// %2B), while the connector's pattern and login expect the decoded
-			// value. Decode only when the raw value fails: other connectors,
-			// such as Meta's for its "xs" cookie, want the value exactly as sent.
-			if dec, err := url.QueryUnescape(c.Value); err == nil && dec != c.Value && ok(dec) {
-				return dec
+		// The cookie on the exact domain first: a site can set one with the
+		// same name on a subdomain (e.g. a workspace's own host).
+		for _, exact := range []bool{true, false} {
+			for _, c := range obs.Cookies {
+				if c.Name != src.Name || !domainMatches(c.Domain, src.CookieDomain) ||
+					exact != (src.CookieDomain == "" || strings.TrimPrefix(c.Domain, ".") == strings.TrimPrefix(src.CookieDomain, ".")) {
+					continue
+				}
+				if ok(c.Value) {
+					return c.Value
+				}
+				// Some sites store cookies URL-encoded (Slack's "d" holds %2F and
+				// %2B), while the connector's pattern and login expect the decoded
+				// value. Decode only when the raw value fails: other connectors,
+				// such as Meta's for its "xs" cookie, want the value exactly as
+				// sent. PathUnescape keeps a literal "+" (QueryUnescape would make
+				// it a space).
+				if dec, err := url.PathUnescape(c.Value); err == nil && dec != c.Value && ok(dec) {
+					return dec
+				}
 			}
 		}
 	case bridgev2.LoginCookieTypeLocalStorage:

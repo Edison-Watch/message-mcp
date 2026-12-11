@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
@@ -66,7 +70,11 @@ func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallTo
 // launch opens the browser without holding ls.mu, then waits for sign-in.
 func (ls *loginSession) launch(c *browserCapture) {
 	ctx, cancel := context.WithTimeout(ls.ctx, browserLoginLifetime)
-	sess, err := browserlogin.Start(ctx, ls.browser, c.step.CookiesParams)
+	params := *c.step.CookiesParams
+	if ls.net.BrowserExtractJS != "" {
+		params.ExtractJS = ls.net.BrowserExtractJS
+	}
+	sess, err := browserlogin.Start(ctx, ls.browser, &params)
 	ls.mu.Lock()
 	c.sess, c.err = sess, err
 	ls.mu.Unlock()
@@ -105,8 +113,11 @@ func (ls *loginSession) awaitCapture(c *browserCapture, cancel context.CancelFun
 		defer cancel()
 		next, err := proc.SubmitCookies(verifyCtx, values)
 		if err != nil {
-			// Connector errors may include a submitted credential.
-			return nil, errors.New("the network rejected the signed-in session; restart account linking")
+			// Connector errors may quote a submitted credential: remove them
+			// before the reason goes to the log or the agent.
+			reason := redactValues(err.Error(), values)
+			zerolog.Ctx(ls.ctx).Warn().Str("reason", reason).Msg("Network rejected the session captured from the sign-in window")
+			return nil, fmt.Errorf("the network rejected the signed-in session (%s); restart account linking", reason)
 		}
 		return next, nil
 	})
@@ -138,4 +149,26 @@ func formCanSatisfy(step *bridgev2.LoginStep) bool {
 		}
 	}
 	return true
+}
+
+// tokenLike matches credential shapes that may appear in an error without
+// being one of the submitted values, e.g. a refreshed Slack token.
+var tokenLike = regexp.MustCompile(`xox[a-z]-[A-Za-z0-9%/+=._-]+`)
+
+// redactValues removes every submitted credential, raw or URL-encoded, from
+// msg, and caps its length.
+func redactValues(msg string, values map[string]string) string {
+	for _, v := range values {
+		if len(v) < 6 {
+			continue
+		}
+		for _, form := range []string{v, url.QueryEscape(v), url.PathEscape(v)} {
+			msg = strings.ReplaceAll(msg, form, "[redacted]")
+		}
+	}
+	msg = tokenLike.ReplaceAllString(msg, "[redacted]")
+	if len(msg) > 300 {
+		msg = msg[:300] + "..."
+	}
+	return msg
 }

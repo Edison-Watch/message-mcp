@@ -88,6 +88,14 @@ def main() -> None:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
+        # Show why a login failed before the data directory (and its log) goes.
+        try:
+            with open(f"{data_dir}/message-mcp.log") as log:
+                problems = [line.rstrip() for line in log if '"level":"warn"' in line or '"level":"error"' in line]
+            if problems:
+                print("message-mcp warnings and errors:", *problems[-20:], sep="\n", flush=True)
+        except OSError:
+            pass
         shutil.rmtree(data_dir, ignore_errors=True)
 
 

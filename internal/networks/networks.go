@@ -31,6 +31,9 @@ type Def struct {
 	// the user's machine: the user signs in on the network's own site and the
 	// session is read from that window (see internal/browserlogin).
 	BrowserFlow string
+	// BrowserExtractJS, if set, replaces the connector's ExtractJS in the
+	// sign-in window.
+	BrowserExtractJS string
 	// PasswordFlow is the default otherwise (remote mode, no browser found).
 	PasswordFlow string
 	// PasswordNote replaces Note when PasswordFlow is the default.
@@ -64,7 +67,7 @@ var registry = []Def{
 	{ID: "slack", Name: "Slack", New: func() bridgev2.NetworkConnector { return &slack.SlackConnector{} },
 		BrowserFlow: "token", Note: "a browser window opens on slack.com; the user signs in to their workspace as usual",
 		PasswordFlow: "email", PasswordNote: "login with the Slack email address, then the 6-character code Slack emails, then pick the workspace",
-		Advanced: []string{"app"}},
+		BrowserExtractJS: slackExtractJS, Advanced: []string{"app"}},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
 		BrowserFlow: "cookies", Note: "a browser window opens on x.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with X username, email or phone and password (entered in a one-use login form), then any code X sends"},
@@ -110,3 +113,42 @@ func telegramCredentials(example string) string {
 	}
 	return example
 }
+
+// slackExtractJS replaces mautrix-slack's ExtractSlackTokenJS, which returns
+// the first workspace's token in localConfig_v2. Someone in several
+// workspaces under one Google account gets all of them signed in, so the
+// first may not be the one they opened. This picks the workspace in the
+// app.slack.com/client/<team> URL, then Slack's last active one, then the
+// only one, and only after 20 seconds without a match falls back to the
+// first, as the upstream script does. Like it, it clicks "use Slack in your
+// browser" on the "open the desktop app" page.
+const slackExtractJS = `
+new Promise(resolve => {
+	let clicked = false
+	let tries = 0
+	const timer = setInterval(() => {
+		if (/\.slack\.com$/.test(location.host) && !clicked) {
+			const link = document.querySelector(".p-ssb_redirect__body .c-link")
+			if (link) {
+				clicked = true
+				location.href = link.getAttribute("href")
+				return
+			}
+		}
+		let cfg
+		try { cfg = JSON.parse(localStorage.localConfig_v2 || "null") } catch (e) { return }
+		const teams = cfg && cfg.teams
+		if (!teams) return
+		const ok = t => t && typeof t.token === "string" && t.token.startsWith("xoxc-")
+		const m = location.pathname.match(/^\/client\/([A-Z0-9]+)/)
+		let team = (m && teams[m[1]]) || (cfg.lastActiveTeamId && teams[cfg.lastActiveTeamId])
+		if (!ok(team)) {
+			const all = Object.values(teams).filter(ok)
+			if (all.length === 1 || (all.length > 0 && ++tries >= 20)) team = all[0]
+		}
+		if (!ok(team)) return
+		clearInterval(timer)
+		resolve({ auth_token: team.token })
+	}, 1000)
+})
+`
