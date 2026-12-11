@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Drive one account login against a local message-mcp binary, for manual testing.
+
+Usage: scripts/login-smoke.py ./message-mcp slack [flow]
+
+It starts the binary over stdio with a throwaway data directory, calls
+account_login_start, then prints account_login_status every 3 seconds until
+the login completes, fails or asks for typed input. Sign in in the browser
+window that opens. The data directory is deleted at the end, so the test
+leaves no session on disk. Ctrl-C stops it.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def main() -> None:
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    binary, network = sys.argv[1], sys.argv[2]
+    flow = sys.argv[3] if len(sys.argv) > 3 else ""
+    data_dir = tempfile.mkdtemp(prefix="message-mcp-smoke-")
+    proc = subprocess.Popen(
+        [binary, "-networks", network, "-data-dir", data_dir],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+    next_id = 0
+
+    def rpc(method: str, params: dict) -> dict:
+        nonlocal next_id
+        next_id += 1
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next_id, "method": method, "params": params}) + "\n")
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                sys.exit("message-mcp exited; see its log output above")
+            msg = json.loads(line)
+            if msg.get("id") == next_id:
+                return msg
+
+    def tool(name: str, args: dict) -> str:
+        res = rpc("tools/call", {"name": name, "arguments": args})
+        if "error" in res:
+            return json.dumps(res["error"])
+        return "\n".join(c.get("text", "") for c in res["result"].get("content", []))
+
+    rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "login-smoke", "version": "0"}})
+    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+
+    args = {"network": network}
+    if flow:
+        args["flow"] = flow
+    try:
+        out = tool("account_login_start", args)
+        print("start:", out, flush=True)
+        last = out
+        while '"needs_input"' not in out:
+            time.sleep(3)
+            out = tool("account_login_status", {})
+            if out != last:
+                print(time.strftime("%H:%M:%S"), out, flush=True)
+                last = out
+            if '"complete"' in out or '"failed"' in out or "no login in progress" in out:
+                break
+        if '"needs_input"' in out:
+            print("The login fell back to typed input (no browser window). Stopping here.", flush=True)
+        print("accounts:", tool("accounts_list", {}), flush=True)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(data_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
