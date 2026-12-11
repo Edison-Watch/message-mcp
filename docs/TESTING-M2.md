@@ -12,13 +12,15 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 | Telegram | `phone`, `qr`, `bot`, `manual` | phone number, then the code from Telegram, then 2FA password. Needs API ID/hash | first step ✅ |
 | Signal (signal build) | QR | scan in Signal > Settings > Linked devices | starts ✅; QR blocked by sandbox network |
 | Google Messages | `google` | Google cookies (`SAPISID`, `OSID`, ...) from messages.google.com | first step ✅ |
-| Instagram | `android`, `instagram`, `instagram-password` | username + password (or cookies) | first step ✅ |
-| Messenger | `facebook`, `messenger`, `messenger-lite`, ... | cookies `xs`, `c_user`, `datr` | first step ✅ |
-| LinkedIn | `cookies`, `password` | request headers from linkedin.com (`Cookie`, `X-LI-Track`, ...) | first step ✅ |
-| Slack | `email`, `token`, `app` | email, then the code Slack sends | first step ✅ |
-| X DMs | `cookies`, `password`, `google`, `apple` | cookies `ct0`, `auth_token` | first step ✅ |
+| Instagram | browser: `instagram`; else `instagram-password` | sign in on instagram.com in the window that opens; else username + password | first step ✅ |
+| Messenger | browser: `facebook`; else `messenger-lite` | sign in on facebook.com in the window that opens; else email/phone + password | first step ✅ |
+| LinkedIn | browser: `cookies`; else `password` | sign in on linkedin.com in the window that opens; else email + password | first step ✅ |
+| Slack | browser: `token`; else `email` | sign in on slack.com in the window that opens; else email, then the code Slack emails | first step ✅; browser capture ✅ (fake site) |
+| X DMs | browser: `cookies`; else `password` | sign in on x.com in the window that opens; else username + password | first step ✅ |
 
-For cookie, PIN, password, or token steps, open the returned loopback link on the machine running message-mcp. Enter the requested credentials in that form, then poll `account_login_status`. The link expires after ten minutes. An accepted submission gets a fresh two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
+**Browser sign-in (local mode).** When message-mcp finds Chrome, Edge, Brave, Chromium, Arc or Vivaldi, the default flow for Slack, Messenger, Instagram, LinkedIn and X opens a window on the network's own sign-in page with a fresh, throwaway profile. The user signs in as usual. Verified against a fake sign-in site in Chromium; password, email-code, Google/SSO, 2FA and CAPTCHA sign-in on the real sites still need desktop testing (use this checklist). message-mcp reads the session over the DevTools protocol, submits it, and closes the window; the profile is deleted. Nobody copies tokens or cookies. Set `MESSAGE_MCP_BROWSER` to a browser binary to choose one (logged as a warning if it is not executable), or to `off` to disable this. Flows that need a developer bot token (Slack `app`) are no longer advertised to agents.
+
+For password, PIN or verification-code steps, open the returned loopback link on the machine running message-mcp. Enter the requested values in that form, then poll `account_login_status`. The link expires after ten minutes. An accepted submission gets a fresh two-minute verification window. Start a new login to get a fresh link. If the sign-in window fails or is closed, the same one-use form is the fallback.
 
 For each network, check:
 

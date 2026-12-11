@@ -32,6 +32,9 @@ type loginSession struct {
 	form   *cookieForm
 	// formHost, when set, serves credential forms on the public URL (remote mode).
 	formHost FormHost
+	// browser, when set, opens sign-in windows for cookies steps (local mode).
+	browser string
+	capture *browserCapture
 }
 
 func (ls *loginSession) currentStep() *bridgev2.LoginStep {

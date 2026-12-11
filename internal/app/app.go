@@ -94,5 +94,6 @@ func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *se
 	if err = br.Start(ctx); err != nil {
 		return nil, err
 	}
-	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, Bridge: br, MC: mc}, nil
+	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, BrowserFlow: def.BrowserFlow, BrowserExtractJS: def.BrowserExtractJS,
+		PasswordFlow: def.PasswordFlow, PasswordNote: def.PasswordNote, Advanced: def.Advanced, Bridge: br, MC: mc}, nil
 }
