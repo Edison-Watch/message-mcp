@@ -4,13 +4,15 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 86 MB | 27 MB |
-| **lite** | `goolm notelegram` | the same without Telegram | 52 MB | 19 MB |
+| **full** (default) | `goolm` | WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 111 MB | |
+| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 57 MB | |
 | + Signal | add `signal` | adds Signal | +39 MB | |
 
-Telegram is 35% of the full binary: its whole API schema is generated Go code.
+Telegram is about 34 MB of the full binary: its whole API schema is generated Go code. LINE is about 20 MB:
+its connector ([beeper/line](https://github.com/beeper/line), MIT) embeds a pure-Go port of LINE's
+secure module for Letter Sealing (E2EE). Leave either out with `notelegram` / `noline`.
 
-## Default build (8 networks, no Signal)
+## Default build (9 networks, no Signal)
 
 Needs Go (the toolchain line in go.mod fetches Go 1.27.2 automatically) and a C compiler (SQLite).
 

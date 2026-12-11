@@ -28,11 +28,13 @@ at idle. Each extra network adds a few MB; Signal adds more (native libsignal).
 | Release | Networks | Source |
 |---|---|---|
 | **v1** | WhatsApp, Telegram, LinkedIn, Signal, Instagram, Messenger, Slack, X DMs, Google Messages (bonus) | Existing mautrix bridgev2 connectors (`whatsapp`, `telegram`, `linkedin`, `signal`, `meta`, `slack`, `twitter`, `gmessages`) |
+| **v1** | LINE (personal accounts) | Beeper's bridgev2 connector [beeper/line](https://github.com/beeper/line) (MIT). Acts as the LINE Chrome extension; Letter Sealing E2EE in pure Go. Login: QR scan + PIN, or email/password + PIN |
 | **v1.1** | Discord | Port mautrix-discord (old framework) to bridgev2 |
 | **v1.1** | iMessage (macOS only) | Native Mac approach: read the local Messages database, send via AppleScript; or port mautrix-imessage |
 | Research | WeChat | No mautrix bridge. Community options hook the WeChat desktop app; high ToS and ban risk |
 
-Telegram needs a Telegram API ID and hash. Signal's native code complicates cross-compiling
+Telegram needs a Telegram API ID and hash. LINE allows one Chrome-extension session per account, so
+linking LINE here signs out the LINE Chrome extension (and the reverse). Signal's native code complicates cross-compiling
 for three operating systems; budget CI time for it.
 
 ## 3. MCP clients

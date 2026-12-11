@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -41,10 +42,14 @@ type Connector struct {
 
 	stateLock sync.Mutex
 	states    map[networkid.UserLoginID]status.BridgeState
+
+	routerOnce sync.Once
+	router     *http.ServeMux
 }
 
 var (
-	_ bridgev2.MatrixConnector = (*Connector)(nil)
+	_ bridgev2.MatrixConnector           = (*Connector)(nil)
+	_ bridgev2.MatrixConnectorWithServer = (*Connector)(nil)
 	_ bridgev2.MatrixAPI       = (*Intent)(nil)
 )
 
@@ -68,6 +73,16 @@ func (c *Connector) Init(br *bridgev2.Bridge) {
 func (c *Connector) Start(ctx context.Context) error { return c.Store.Init(ctx) }
 func (c *Connector) PreStop()                        {}
 func (c *Connector) Stop()                           {}
+
+// GetPublicAddress and GetRouter satisfy bridgev2.MatrixConnectorWithServer,
+// which the LINE connector requires at Start. There is no homeserver or public
+// HTTP endpoint here: the router is never served and the address is empty, so
+// connectors fall back to their non-webhook paths.
+func (c *Connector) GetPublicAddress() string { return "" }
+func (c *Connector) GetRouter() *http.ServeMux {
+	c.routerOnce.Do(func() { c.router = http.NewServeMux() })
+	return c.router
+}
 
 // BotIntent is required by bridgev2.NewBridge (botIntentGetter).
 func (c *Connector) BotIntent() bridgev2.MatrixAPI { return c.bot }

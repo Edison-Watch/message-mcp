@@ -6,7 +6,7 @@ Push a version tag; `.github/workflows/release.yml` does the rest:
 git tag v0.3.0 && git push origin v0.3.0
 ```
 
-1. Two variants per platform, `message-mcp-*` (full) and `message-mcp-lite-*` (no Telegram), as native builds on GitHub runners: linux amd64/arm64, macOS arm64 + Intel (on an Apple Silicon
+1. Two variants per platform, `message-mcp-*` (full) and `message-mcp-lite-*` (no Telegram, no LINE), as native builds on GitHub runners: linux amd64/arm64, macOS arm64 + Intel (on an Apple Silicon
    runner), windows amd64. Each binary is smoke-tested with `--version` where the runner can run it.
 2. `checksums.txt` (SHA-256) and a GitHub release with all archives.
 3. `Formula/message-mcp.rb` and `Formula/message-mcp-lite.rb` regenerated from the checksums and committed to `main`.

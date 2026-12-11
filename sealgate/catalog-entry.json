@@ -1,7 +1,7 @@
 {
   "id": "message-mcp",
   "displayName": "Messages",
-  "description": "Read and reply to your personal messages across WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack and X from one server. Sends go through a policy gate with an audit log.",
+  "description": "Read and reply to your personal messages across WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack and X from one server. Sends go through a policy gate with an audit log.",
   "author": "SealGate",
   "edison_hosted": true,
   "category": "communication",
@@ -9,6 +9,7 @@
     "messaging",
     "whatsapp",
     "telegram",
+    "line",
     "instagram",
     "linkedin",
     "chat"
