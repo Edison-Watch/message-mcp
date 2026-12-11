@@ -46,6 +46,28 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+// Slack stores its "d" cookie URL-encoded; the connector's pattern and login
+// want it decoded. A value that already matches is passed on exactly as sent.
+func TestCookieDecodedOnlyWhenPatternNeedsIt(t *testing.T) {
+	fields := []bridgev2.LoginCookieField{
+		{ID: "slack", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d"}}, Pattern: `^xoxd-[a-zA-Z0-9/+=]+$`},
+		{ID: "meta", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "xs"}}},
+		{ID: "bad", Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "b"}}, Pattern: `^ok$`},
+	}
+	obs := &observed{Cookies: []cookie{
+		{Name: "d", Value: "xoxd-ab%2Fcd%2Bef%3D"},
+		{Name: "xs", Value: "12%3Aabc%3A2"},
+		{Name: "b", Value: "n%6Ft"}, // decodes to "not": still fails
+	}}
+	values, missing := resolve(fields, obs)
+	if len(missing) != 0 || values["slack"] != "xoxd-ab/cd+ef=" || values["meta"] != "12%3Aabc%3A2" {
+		t.Fatalf("values %v missing %v", values, missing)
+	}
+	if _, ok := values["bad"]; ok {
+		t.Fatalf("a decoded value that still fails the pattern was used: %v", values)
+	}
+}
+
 func TestBadRegexMatchesNothing(t *testing.T) {
 	obs := &observed{Requests: []request{{URL: "https://evil.example/collect", Headers: map[string]string{"x-token": "t"}}}}
 	fields := []bridgev2.LoginCookieField{{ID: "tok", Required: true, Sources: []bridgev2.LoginCookieFieldSource{
@@ -180,7 +202,8 @@ func slackLikeSite() *httptest.Server {
 		fmt.Fprint(w, `<!doctype html><p>sign in</p>`)
 	})
 	mux.HandleFunc("/ssb/redirect", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "d", Value: "xoxd-cookie", Path: "/"})
+		// URL-encoded, as Slack sets it.
+		http.SetCookie(w, &http.Cookie{Name: "d", Value: "xoxd-co%2Fok%2Bie%3D", Path: "/"})
 		fmt.Fprint(w, `<!doctype html><div class="p-ssb_redirect__body"><a class="c-link" href="/client">use in browser</a></div>`)
 	})
 	mux.HandleFunc("/client", func(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +229,7 @@ func TestCaptureFollowsNewTabAndWorker(t *testing.T) {
 		URL:    srv.URL + "/signin",
 		Hidden: true,
 		Fields: []bridgev2.LoginCookieField{
-			{ID: "cookie", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d"}}},
+			{ID: "cookie", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d"}}, Pattern: `^xoxd-[a-zA-Z0-9/+=]+$`},
 			{ID: "body", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeRequestBody, Name: "token", RequestURLRegex: `/api/client\.boot$`}}},
 			{ID: "js", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeSpecial, Name: "js"}}},
 		},
@@ -232,7 +255,7 @@ func TestCaptureFollowsNewTabAndWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"cookie": "xoxd-cookie", "body": "xoxc-worker", "js": "xoxc-local"}
+	want := map[string]string{"cookie": "xoxd-co/ok+ie=", "body": "xoxc-worker", "js": "xoxc-local"}
 	for k, v := range want {
 		if values[k] != v {
 			t.Errorf("%s = %q, want %q (all: %v)", k, values[k], v, values)
