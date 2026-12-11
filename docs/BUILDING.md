@@ -14,7 +14,8 @@ secure module for Letter Sealing (E2EE). Leave either out with `notelegram` / `n
 
 `third_party/ffmpeg-go` replaces `github.com/u2takey/ffmpeg-go` (see the `replace` in `go.mod`). beeper/line uses that
 library for one video-thumbnail call, and the real module pulls in the AWS SDK; the local copy runs the `ffmpeg`
-command directly and saves about 5 MB.
+command directly and saves about 5 MB. It needs `ffmpeg` on the PATH, as the original library did; without it LINE video
+messages are sent without a thumbnail. The Docker image does not include ffmpeg (it would add over 100 MB).
 
 ## Default build (9 networks, no Signal)
 
@@ -44,7 +45,7 @@ Then build with the `signal` tag, pointing the linker at the library:
 CGO_ENABLED=1 CGO_LDFLAGS="-L/path/to/libsignal/target/release" go build -tags "goolm signal" -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
 
-Sizes today: 86 MB full, 52 MB lite, 125 MB full with Signal.
+Sizes today: 106 MB full, 55 MB lite, about 145 MB full with Signal (Signal adds about 39 MB; not rebuilt since LINE was added).
 
 ## Telegram API credentials
 

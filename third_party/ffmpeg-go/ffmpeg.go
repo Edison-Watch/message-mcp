@@ -90,13 +90,31 @@ func (s *Stream) Run() error {
 		cmd.Stderr = &stderr
 	}
 	if err := cmd.Run(); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			lines := strings.Split(msg, "\n")
-			return fmt.Errorf("%w: %s", err, lines[len(lines)-1])
+		if detail := errorDetail(stderr.String()); detail != "" {
+			return fmt.Errorf("%w: %s", err, detail)
 		}
 		return err
 	}
 	return nil
+}
+
+// errorDetail picks the lines that explain an ffmpeg failure. The last line is
+// often a generic "Conversion failed!", so lines mentioning an error come first.
+func errorDetail(stderr string) string {
+	var picked []string
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	for _, l := range lines {
+		if l = strings.TrimSpace(l); strings.Contains(strings.ToLower(l), "error") || strings.Contains(l, "No such file") || strings.Contains(l, "Invalid") {
+			picked = append(picked, l)
+		}
+	}
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" && (len(picked) == 0 || picked[len(picked)-1] != last) {
+		picked = append(picked, last)
+	}
+	if len(picked) > 4 {
+		picked = picked[len(picked)-4:]
+	}
+	return strings.Join(picked, "; ")
 }
 
 func merge(kwargs []KwArgs) KwArgs {

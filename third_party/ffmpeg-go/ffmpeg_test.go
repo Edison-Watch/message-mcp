@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -41,7 +42,8 @@ func TestRunMakesThumbnail(t *testing.T) {
 	if st, err := os.Stat(out); err != nil || st.Size() == 0 {
 		t.Fatalf("no thumbnail: %v", err)
 	}
-	if err := thumb(filepath.Join(dir, "missing.mp4"), out).Run(); err == nil {
-		t.Fatal("expected an error for a missing input")
+	err := thumb(filepath.Join(dir, "missing.mp4"), out).Run()
+	if err == nil || !strings.Contains(err.Error(), "No such file") {
+		t.Fatalf("expected the cause in the error, got %v", err)
 	}
 }

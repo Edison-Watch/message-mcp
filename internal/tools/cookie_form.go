@@ -34,8 +34,10 @@ var cookiePage = template.Must(template.New("login").Funcs(template.FuncMap{"inp
 // address, so the user can check what they typed next to a password.
 func inputType(t bridgev2.LoginInputFieldType) string {
 	switch t {
-	case bridgev2.LoginInputFieldTypeUsername, bridgev2.LoginInputFieldTypePhoneNumber:
+	case bridgev2.LoginInputFieldTypeUsername:
 		return "text"
+	case bridgev2.LoginInputFieldTypePhoneNumber:
+		return "tel"
 	case bridgev2.LoginInputFieldTypeEmail:
 		return "email"
 	}

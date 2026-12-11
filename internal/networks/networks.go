@@ -39,7 +39,7 @@ var registry = []Def{
 	{ID: "signal", Name: "Signal", New: nil, // filled in by networks_signal.go when built with -tags signal
 		Note: "login by scanning a QR code in Signal > Settings > Linked devices"},
 	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
-		Note: "login by QR code (default flow): scan it with the LINE app, then enter the PIN shown here on the phone; or the email flow: email and password, then enter the PIN shown here in the LINE app. Signs out the LINE Chrome extension"},
+		Note: "login by QR code (default flow): scan it with the LINE app, then enter the PIN shown here on the phone (QR needs Letter Sealing turned on in LINE; if QR fails, use the email flow); or the email flow: email and password, then enter the PIN shown here in the LINE app. Signs out the LINE Chrome extension"},
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
