@@ -4,13 +4,17 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 111 MB | 35 MB (gzip) |
+| **full** (default) | `goolm` | WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 106 MB | 34 MB (gzip) |
 | **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 55 MB | 20 MB (gzip) |
 | + Signal | add `signal` | adds Signal | +39 MB | |
 
-Telegram is about 34 MB of the full binary: its whole API schema is generated Go code. LINE is about 20 MB:
+Telegram is about 36 MB of the full binary: its whole API schema is generated Go code. LINE is about 14 MB:
 its connector ([beeper/line](https://github.com/beeper/line), MIT) embeds a pure-Go port of LINE's
 secure module for Letter Sealing (E2EE). Leave either out with `notelegram` / `noline`.
+
+`third_party/ffmpeg-go` replaces `github.com/u2takey/ffmpeg-go` (see the `replace` in `go.mod`). beeper/line uses that
+library for one video-thumbnail call, and the real module pulls in the AWS SDK; the local copy runs the `ffmpeg`
+command directly and saves about 5 MB.
 
 ## Default build (9 networks, no Signal)
 

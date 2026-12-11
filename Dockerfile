@@ -4,6 +4,8 @@ ARG VARIANT=full
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces github.com/u2takey/ffmpeg-go with this local copy.
+COPY third_party ./third_party
 RUN go mod download
 COPY . .
 RUN tags="goolm"; [ "$VARIANT" = lite ] && tags="goolm notelegram noline"; \
