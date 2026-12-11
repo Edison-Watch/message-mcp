@@ -180,7 +180,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 		for _, f := range advertisedFlows(n) {
 			flows = append(flows, fmt.Sprintf("%q", f.ID))
 		}
-		netLines = append(netLines, fmt.Sprintf("%s (%s): default flow %q: %s (other flows %s)",
+		netLines = append(netLines, fmt.Sprintf("%s (%s): default flow %q: %s (flows %s)",
 			n.ID, n.Name, t.defaultFlow(n), t.loginNote(n), strings.Join(flows, ", ")))
 	}
 

@@ -3,11 +3,11 @@ package browserlogin
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"mime"
 	"mime/multipart"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"maunium.net/go/mautrix/bridgev2"
@@ -37,10 +37,14 @@ func resolve(fields []bridgev2.LoginCookieField, obs *observed) (values map[stri
 	values = map[string]string{}
 	for _, f := range fields {
 		var pattern *regexp.Regexp
+		badPattern := false
 		if f.Pattern != "" {
-			pattern, _ = regexp.Compile(f.Pattern)
+			var err error
+			pattern, err = regexp.Compile(f.Pattern)
+			badPattern = err != nil
 		}
-		ok := func(v string) bool { return v != "" && (pattern == nil || pattern.MatchString(v)) }
+		// A pattern we cannot compile accepts nothing, rather than everything.
+		ok := func(v string) bool { return v != "" && !badPattern && (pattern == nil || pattern.MatchString(v)) }
 		if v := obs.Extracted[f.ID]; ok(v) {
 			values[f.ID] = v
 			continue
@@ -61,7 +65,12 @@ func resolve(fields []bridgev2.LoginCookieField, obs *observed) (values map[stri
 func lookup(src bridgev2.LoginCookieFieldSource, obs *observed, ok func(string) bool) string {
 	var reqRe *regexp.Regexp
 	if src.RequestURLRegex != "" {
-		reqRe, _ = regexp.Compile(src.RequestURLRegex)
+		var err error
+		if reqRe, err = regexp.Compile(src.RequestURLRegex); err != nil {
+			// Never fall back to "any request": that could capture a token
+			// sent to an unrelated URL.
+			return ""
+		}
 	}
 	matchURL := func(u string) bool { return reqRe == nil || reqRe.MatchString(u) }
 	switch src.Type {
@@ -144,8 +153,11 @@ func scalar(v any) string {
 		return ""
 	case string:
 		return x
-	case float64, bool:
-		return fmt.Sprint(x)
+	case float64:
+		// 'f' keeps large numeric IDs exact; %v would print 1.23456789e+08.
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
 	default:
 		b, _ := json.Marshal(x)
 		return string(b)
@@ -159,7 +171,7 @@ func urlMatches(pattern string, urls []string) bool {
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return true
+		return false
 	}
 	for _, u := range urls {
 		if re.MatchString(u) {

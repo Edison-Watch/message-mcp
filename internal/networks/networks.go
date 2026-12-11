@@ -62,7 +62,7 @@ var registry = []Def{
 		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
 	{ID: "slack", Name: "Slack", New: func() bridgev2.NetworkConnector { return &slack.SlackConnector{} },
-		BrowserFlow: "token", Note: "a browser window opens on slack.com; the user signs in to their workspace as usual (Google/SSO work)",
+		BrowserFlow: "token", Note: "a browser window opens on slack.com; the user signs in to their workspace as usual",
 		PasswordFlow: "email", PasswordNote: "login with the Slack email address, then the 6-character code Slack emails, then pick the workspace",
 		Advanced: []string{"app"}},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },

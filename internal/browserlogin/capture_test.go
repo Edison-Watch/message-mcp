@@ -23,7 +23,7 @@ func TestResolve(t *testing.T) {
 		{ID: "opt", Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeLocalStorage, Name: "k"}}},
 	}
 	obs := &observed{
-		Cookies: []cookie{{Name: "d", Value: "nope", Domain: "evil.com"}, {Name: "d", Value: "xoxd-1", Domain: ".app.slack.com"}},
+		Cookies: []cookie{{Name: "d", Value: "xoxd-evil", Domain: "evil.com"}, {Name: "d", Value: "xoxd-1", Domain: ".app.slack.com"}},
 		Requests: []request{
 			{URL: "https://x.slack.com/api/a", Body: "token=old", ContentType: "application/x-www-form-urlencoded"},
 			{URL: "https://x.slack.com/other", Body: `{"token":"wrong"}`},
@@ -46,6 +46,32 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestBadRegexMatchesNothing(t *testing.T) {
+	obs := &observed{Requests: []request{{URL: "https://evil.example/collect", Headers: map[string]string{"x-token": "t"}}}}
+	fields := []bridgev2.LoginCookieField{{ID: "tok", Required: true, Sources: []bridgev2.LoginCookieFieldSource{
+		{Type: bridgev2.LoginCookieTypeRequestHeader, Name: "X-Token", RequestURLRegex: `([`}}}}
+	if values, _ := resolve(fields, obs); values["tok"] != "" {
+		t.Fatal("a malformed URL filter must not match every request")
+	}
+	fields[0].Sources[0].RequestURLRegex = ""
+	fields[0].Pattern = `([`
+	if values, _ := resolve(fields, obs); values["tok"] != "" {
+		t.Fatal("a malformed value pattern must not accept everything")
+	}
+	if urlMatches(`([`, []string{"https://x"}) {
+		t.Fatal("a malformed wait pattern must not match")
+	}
+}
+
+func TestScalarKeepsLargeNumbersExact(t *testing.T) {
+	if v := bodyField(`{"user_id":123456789012}`, "application/json", "user_id"); v != "123456789012" {
+		t.Fatalf("got %q", v)
+	}
+	if scalar(true) != "true" || scalar(1.5) != "1.5" {
+		t.Fatal("bool or fraction formatting changed")
+	}
+}
+
 func TestBodyField(t *testing.T) {
 	if v := bodyField(`{"token":"a","n":3}`, "application/json", "n"); v != "3" {
 		t.Fatal(v)
@@ -56,16 +82,19 @@ func TestBodyField(t *testing.T) {
 	}
 }
 
+// testBrowser finds a browser for the real-browser tests. MESSAGE_MCP_TEST_BROWSER
+// names one explicitly; MESSAGE_MCP_BROWSER=off skips them.
 func testBrowser(t *testing.T) string {
-	if p := Find(); p != "" {
+	if os.Getenv(EnvBrowser) == "off" {
+		t.Skip(EnvBrowser + "=off")
+	}
+	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
 		return p
 	}
-	for _, p := range []string{"/opt/pw-browsers/chromium"} {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
+	if p := FindInstalled(); p != "" {
+		return p
 	}
-	t.Skip("no Chromium-based browser installed")
+	t.Skip("no Chromium-based browser installed; set MESSAGE_MCP_TEST_BROWSER")
 	return ""
 }
 

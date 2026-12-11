@@ -13,14 +13,18 @@ import (
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
 )
 
+// testBrowser: see the browserlogin package's tests.
 func testBrowser(t *testing.T) string {
-	if p := browserlogin.Find(); p != "" {
+	if os.Getenv(browserlogin.EnvBrowser) == "off" {
+		t.Skip(browserlogin.EnvBrowser + "=off")
+	}
+	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
 		return p
 	}
-	if _, err := os.Stat("/opt/pw-browsers/chromium"); err == nil {
-		return "/opt/pw-browsers/chromium"
+	if p := browserlogin.FindInstalled(); p != "" {
+		return p
 	}
-	t.Skip("no Chromium-based browser installed")
+	t.Skip("no Chromium-based browser installed; set MESSAGE_MCP_TEST_BROWSER")
 	return ""
 }
 
@@ -78,9 +82,19 @@ func TestBrowserFailureFallsBackToForm(t *testing.T) {
 		}},
 		proc: cookieTestLogin{submit: func(map[string]string) (*bridgev2.LoginStep, error) { return nil, nil }},
 	}
-	d := formStatus(t, ls)
-	if d["login_url"] == nil || d["note"] == nil {
-		t.Fatalf("expected form fallback with a note: %v", d)
+	if d := formStatus(t, ls); d["status"] != "waiting_for_user" || d["login_url"] != nil {
+		t.Fatalf("first poll should report the window opening: %v", d)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		d := formStatus(t, ls)
+		if d["login_url"] != nil && d["note"] != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected form fallback with a note: %v", d)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

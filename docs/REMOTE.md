@@ -97,5 +97,5 @@ Each client opens your provider's login page once, then calls the tools with the
 
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
-- Password and code logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
+- Password, code and explicitly named cookie logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
 - The server cannot open a browser on the user's machine, so Slack, Messenger, Instagram, LinkedIn and X default to their password or email-code flows instead of browser sign-in. Steps that only a browser can complete (for example a Slack CAPTCHA) report `unsupported_step`; use local mode for those accounts.

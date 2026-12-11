@@ -18,21 +18,47 @@ import (
 // Set it to "off" to disable browser sign-in.
 const EnvBrowser = "MESSAGE_MCP_BROWSER"
 
-// Find returns the path of an installed Chromium-based browser, or "" if none
-// or if there is no display to show a window on.
+// Find returns the browser to use for sign-in windows, or "" if there is none.
+// MESSAGE_MCP_BROWSER, when set, decides alone ("off" disables browser sign-in;
+// a path is trusted even without a detected display, for setups we cannot
+// detect). Otherwise it is the first installed browser, provided there is a
+// display to show a window on.
 func Find() string {
 	if v := os.Getenv(EnvBrowser); v != "" {
-		if v == "off" || v == "none" || v == "0" {
-			return ""
-		}
-		if p, err := exec.LookPath(v); err == nil {
-			return p
-		}
-		return ""
+		p, _ := fromEnv(v)
+		return p
 	}
 	if !hasDisplay() {
 		return ""
 	}
+	return FindInstalled()
+}
+
+// Warning explains why MESSAGE_MCP_BROWSER could not be used, or returns "".
+func Warning() string {
+	v := os.Getenv(EnvBrowser)
+	if v == "" {
+		return ""
+	}
+	_, warn := fromEnv(v)
+	return warn
+}
+
+func fromEnv(v string) (path, warning string) {
+	switch v {
+	case "off", "none", "0":
+		return "", ""
+	}
+	if p, err := exec.LookPath(v); err == nil {
+		return p, ""
+	}
+	return "", EnvBrowser + "=" + v + " is not an executable, so browser sign-in is off. " +
+		"Give the browser binary itself, e.g. \"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\", not the .app folder."
+}
+
+// FindInstalled returns the first installed Chromium-based browser, ignoring
+// MESSAGE_MCP_BROWSER and whether a display exists.
+func FindInstalled() string {
 	for _, c := range candidates() {
 		if filepath.IsAbs(c) {
 			if st, err := os.Stat(c); err == nil && !st.IsDir() {

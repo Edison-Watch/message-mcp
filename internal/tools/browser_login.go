@@ -19,34 +19,30 @@ const browserLoginLifetime = 15 * time.Minute
 // browserCapture is the sign-in window opened for one cookies step.
 type browserCapture struct {
 	step      *bridgev2.LoginStep
-	sess      *browserlogin.Session
-	err       error // set when the window failed; the manual form takes over
+	sess      *browserlogin.Session // nil while the browser is starting
+	err       error                 // set when the window failed; the manual form takes over
 	submitted bool
 }
 
 // browserResult opens (once per step) a browser window on the step's URL and
 // reports on it. ok is false when the window could not be used, in which case
-// the caller falls back to the manual form. Caller holds ls.mu.
+// the caller falls back to the manual form. Caller holds ls.mu, so starting the
+// browser (which can take seconds) happens in the background.
 func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallToolResult, ok bool, err error) {
 	c := ls.capture
 	if c == nil || c.step != step {
 		c = &browserCapture{step: step}
 		ls.capture = c
-		ctx, cancel := context.WithTimeout(ls.ctx, browserLoginLifetime)
-		sess, serr := browserlogin.Start(ctx, ls.browser, step.CookiesParams)
-		if serr != nil {
-			cancel()
-			c.err = serr
-		} else {
-			c.sess = sess
-			go ls.awaitCapture(c, cancel)
-		}
+		go ls.launch(c)
 	}
 	if c.err != nil {
 		return nil, false, nil
 	}
 	out := map[string]any{"network": ls.net.ID, "step": string(step.Type)}
 	switch {
+	case c.sess == nil && !step.CookiesParams.Hidden:
+		out["status"] = "waiting_for_user"
+		out["next"] = "Opening a browser window on " + ls.net.Name + "'s sign-in page. Call account_login_status in a few seconds."
 	case c.submitted:
 		out["status"] = "processing"
 		out["next"] = "Signed in. Verifying the session; poll account_login_status."
@@ -60,11 +56,25 @@ func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallTo
 			out["instructions"] = instr
 		}
 		out["next"] = "A browser window has opened on " + ls.net.Name + "'s own sign-in page. Ask the user to sign in there " +
-			"the way they normally do (password, email code, Google or SSO, 2FA all work). Do not ask for tokens or cookies. " +
+			"the way they normally do on that site. Do not ask for tokens or cookies. " +
 			"The window closes by itself when sign-in is done. Then call account_login_status."
 	}
 	res, err = jsonResult(out)
 	return res, true, err
+}
+
+// launch opens the browser without holding ls.mu, then waits for sign-in.
+func (ls *loginSession) launch(c *browserCapture) {
+	ctx, cancel := context.WithTimeout(ls.ctx, browserLoginLifetime)
+	sess, err := browserlogin.Start(ctx, ls.browser, c.step.CookiesParams)
+	ls.mu.Lock()
+	c.sess, c.err = sess, err
+	ls.mu.Unlock()
+	if err != nil {
+		cancel()
+		return
+	}
+	ls.awaitCapture(c, cancel)
 }
 
 // awaitCapture submits the captured values once the user has signed in.

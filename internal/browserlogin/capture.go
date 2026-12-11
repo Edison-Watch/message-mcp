@@ -321,7 +321,13 @@ func (s *Session) snapshot() observed {
 	}
 	obs.Requests = make([]request, 0, len(s.order))
 	for _, id := range s.order {
-		obs.Requests = append(obs.Requests, *s.reqs[id])
+		// Copy the header map too: onEvent keeps adding to the live one.
+		r := *s.reqs[id]
+		r.Headers = make(map[string]string, len(r.Headers))
+		for k, v := range s.reqs[id].Headers {
+			r.Headers[k] = v
+		}
+		obs.Requests = append(obs.Requests, r)
 	}
 	obs.URLs = nil
 	for _, u := range s.urls {

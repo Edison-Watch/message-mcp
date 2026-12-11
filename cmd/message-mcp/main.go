@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/Edison-Watch/message-mcp/internal/app"
+	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
 	"github.com/Edison-Watch/message-mcp/internal/networks"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 	"github.com/Edison-Watch/message-mcp/internal/remote"
@@ -177,6 +178,9 @@ func run(dataDir, only, httpAddr string) error {
 
 	s := server.NewMCPServer("message-mcp", version, server.WithToolCapabilities(false))
 	t := tools.New(nets, gate, exportDir)
+	if warn := browserlogin.Warning(); warn != "" {
+		log.Warn().Msg(warn)
+	}
 	if httpAddr == "" {
 		t.Register(s)
 		log.Info().Str("data_dir", dataDir).Int("networks", len(nets)).Msg("Serving MCP over stdio")
