@@ -6,8 +6,10 @@ Usage: scripts/login-smoke.py ./message-mcp slack [flow]
 It starts the binary over stdio with a throwaway data directory, calls
 account_login_start, then prints account_login_status every 3 seconds until
 the login completes, fails or asks for typed input. Sign in in the browser
-window that opens. The data directory is deleted at the end, so the test
-leaves no session on disk. Ctrl-C stops it.
+window that opens. It gives up after 16 minutes (a sign-in window lives 15).
+The data directory is deleted at the end, and message-mcp deletes the
+browser profile it made when it exits, so the test leaves no session on
+disk, including after Ctrl-C.
 """
 
 import json
@@ -36,7 +38,10 @@ def main() -> None:
     def rpc(method: str, params: dict) -> dict:
         nonlocal next_id
         next_id += 1
-        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next_id, "method": method, "params": params}) + "\n")
+        try:
+            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": next_id, "method": method, "params": params}) + "\n")
+        except BrokenPipeError:
+            sys.exit("message-mcp exited; see its log output above")
         while True:
             line = proc.stdout.readline()
             if not line:
@@ -61,7 +66,8 @@ def main() -> None:
         out = tool("account_login_start", args)
         print("start:", out, flush=True)
         last = out
-        while '"needs_input"' not in out:
+        deadline = time.monotonic() + 16 * 60
+        while '"needs_input"' not in out and time.monotonic() < deadline:
             time.sleep(3)
             out = tool("account_login_status", {})
             if out != last:
@@ -72,10 +78,14 @@ def main() -> None:
         if '"needs_input"' in out:
             print("The login fell back to typed input (no browser window). Stopping here.", flush=True)
         print("accounts:", tool("accounts_list", {}), flush=True)
+    except KeyboardInterrupt:
+        print("Stopped. Waiting for message-mcp to close the browser and delete its profile...", flush=True)
     finally:
         proc.terminate()
         try:
-            proc.wait(timeout=10)
+            # message-mcp closes the sign-in browser and deletes its profile
+            # on exit; give it time to finish before forcing it.
+            proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
         shutil.rmtree(data_dir, ignore_errors=True)

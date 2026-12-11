@@ -170,3 +170,120 @@ func TestCaptureTimesOut(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A fake site shaped like Slack's Google sign-in: the sign-in ends in a second
+// tab on a "use the desktop app?" page, whose link leads to the client. Only
+// the client's worker sends the token, and only the client stores it.
+func slackLikeSite() *httptest.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/signin", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><p>sign in</p>`)
+	})
+	mux.HandleFunc("/ssb/redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "d", Value: "xoxd-cookie", Path: "/"})
+		fmt.Fprint(w, `<!doctype html><div class="p-ssb_redirect__body"><a class="c-link" href="/client">use in browser</a></div>`)
+	})
+	mux.HandleFunc("/client", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><script>
+localStorage.setItem("cfg", "xoxc-local");
+new Worker("/worker.js");
+</script>`)
+	})
+	mux.HandleFunc("/worker.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, `const f = new FormData(); f.append("token", "xoxc-worker");
+setInterval(() => fetch("/api/client.boot", {method: "POST", body: f}), 300);`)
+	})
+	mux.HandleFunc("/api/client.boot", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{}") })
+	return httptest.NewServer(mux)
+}
+
+func TestCaptureFollowsNewTabAndWorker(t *testing.T) {
+	browser := testBrowser(t)
+	srv := slackLikeSite()
+	defer srv.Close()
+	params := &bridgev2.LoginCookiesParams{
+		URL:    srv.URL + "/signin",
+		Hidden: true,
+		Fields: []bridgev2.LoginCookieField{
+			{ID: "cookie", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d"}}},
+			{ID: "body", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeRequestBody, Name: "token", RequestURLRegex: `/api/client\.boot$`}}},
+			{ID: "js", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeSpecial, Name: "js"}}},
+		},
+		// Like Slack's: click through the redirect page, then read the client's storage.
+		ExtractJS: `new Promise(r => { const i = setInterval(() => {
+  const link = document.querySelector(".p-ssb_redirect__body .c-link");
+  if (link) { location.href = link.getAttribute("href"); return }
+  if (localStorage.cfg) { clearInterval(i); r({js: localStorage.cfg}) }
+}, 200) })`,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	// The sign-in finishes in a new tab; the first stays on /signin.
+	if err := s.cdp.call(ctx, "", "Target.createTarget", map[string]any{"url": srv.URL + "/ssb/redirect"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	values, err := s.Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"cookie": "xoxd-cookie", "body": "xoxc-worker", "js": "xoxc-local"}
+	for k, v := range want {
+		if values[k] != v {
+			t.Errorf("%s = %q, want %q (all: %v)", k, values[k], v, values)
+		}
+	}
+}
+
+// On macOS the browser keeps running after its last window closes.
+func TestClosingLastPageEndsLogin(t *testing.T) {
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	var targets struct {
+		TargetInfos []targetInfo `json:"targetInfos"`
+	}
+	if err := s.cdp.call(ctx, "", "Target.getTargets", nil, &targets); err != nil {
+		t.Fatal(err)
+	}
+	for _, ti := range targets.TargetInfos {
+		if ti.Type == "page" {
+			_ = s.cdp.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": ti.TargetID}, nil)
+		}
+	}
+	start := time.Now()
+	if _, err := s.Result(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("err = %v, want ErrClosed", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("took %v to notice the closed window", d)
+	}
+}
+
+func TestCloseAllRemovesProfile(t *testing.T) {
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	s, err := Start(context.Background(), browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	CloseAll(10 * time.Second)
+	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
+		t.Fatalf("profile %s still exists after CloseAll (stat err %v)", s.dir, err)
+	}
+}

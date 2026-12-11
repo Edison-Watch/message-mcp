@@ -28,20 +28,68 @@ type Session struct {
 	cdp    *cdp
 	exited chan struct{}
 
-	mu          sync.Mutex
-	obs         observed
-	reqs        map[string]*request
-	order       []string
-	mainTarget  string
-	mainSess    string
-	sessions    map[string]string // targetID -> sessionID
-	urls        map[string]string // targetID -> URL
-	extracting  bool
-	lastExtract time.Time
+	cancel  context.CancelFunc
+	cleaned chan struct{}
+
+	mu         sync.Mutex
+	obs        observed
+	reqs       map[string]*request
+	order      []string
+	pages      map[string]string        // page targetID -> sessionID
+	attached   map[string]chan struct{} // targetID -> closed once watching it, pages and workers
+	urls       map[string]string        // page targetID -> URL
+	local      map[string]map[string]string
+	extracting map[string]bool      // page sessionID -> ExtractJS running
+	lastJS     map[string]time.Time // page sessionID -> last ExtractJS start
+	noPages    int                  // consecutive polls that found no open page
 
 	done   chan struct{}
 	values map[string]string
 	err    error
+}
+
+// live holds every running session so CloseAll can clean them up on exit.
+var live = struct {
+	sync.Mutex
+	m map[*Session]struct{}
+}{m: map[*Session]struct{}{}}
+
+// CloseAll stops every running sign-in window and waits up to timeout for
+// each to close its browser and delete its temporary profile, which holds
+// live session cookies. Call it before the process exits.
+func CloseAll(timeout time.Duration) {
+	live.Lock()
+	var all []*Session
+	for s := range live.m {
+		all = append(all, s)
+	}
+	live.Unlock()
+	deadline := time.After(timeout)
+	for _, s := range all {
+		s.cancel()
+	}
+	for _, s := range all {
+		select {
+		case <-s.cleaned:
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// profilePrefix names the temporary browser profiles, so SweepStale can find
+// ones left behind by a process that was killed before it could clean up.
+const profilePrefix = "message-mcp-login-"
+
+// SweepStale deletes temporary browser profiles older than an hour. A login
+// window lives at most 15 minutes, so these belong to no running login.
+func SweepStale() {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), profilePrefix+"*"))
+	for _, d := range dirs {
+		if info, err := os.Stat(d); err == nil && info.IsDir() && time.Since(info.ModTime()) > time.Hour {
+			_ = os.RemoveAll(d)
+		}
+	}
 }
 
 // Start opens browserPath on the step's URL and collects its fields in the
@@ -50,7 +98,7 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	if p == nil || p.URL == "" {
 		return nil, errors.New("login step has no URL")
 	}
-	dir, err := os.MkdirTemp("", "message-mcp-login-")
+	dir, err := os.MkdirTemp("", profilePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -79,10 +127,17 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("could not open browser: %w", err)
 	}
+	ctx, cancel := context.WithCancel(ctx)
 	s := &Session{params: p, cmd: cmd, dir: dir, exited: make(chan struct{}), done: make(chan struct{}),
-		reqs: map[string]*request{}, sessions: map[string]string{}, urls: map[string]string{}}
+		cancel: cancel, cleaned: make(chan struct{}),
+		reqs: map[string]*request{}, pages: map[string]string{}, attached: map[string]chan struct{}{},
+		urls: map[string]string{}, local: map[string]map[string]string{},
+		extracting: map[string]bool{}, lastJS: map[string]time.Time{}}
 	s.obs.Extracted = map[string]string{}
 	go func() { _ = cmd.Wait(); close(s.exited) }()
+	live.Lock()
+	live.m[s] = struct{}{}
+	live.Unlock()
 
 	wsURL, err := s.devtoolsURL(ctx)
 	if err == nil {
@@ -92,6 +147,7 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 		err = s.setup(ctx)
 	}
 	if err != nil {
+		cancel()
 		s.cleanup()
 		return nil, fmt.Errorf("could not control browser: %w", err)
 	}
@@ -155,13 +211,10 @@ func (s *Session) setup(ctx context.Context) error {
 		}
 		main = created.TargetID
 	}
-	sess, err := s.attach(ctx, main)
+	sess, err := s.attach(ctx, main, "page")
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.mainTarget, s.mainSess = main, sess
-	s.mu.Unlock()
 	if len(s.params.InitialCookies) > 0 {
 		var cookies []map[string]any
 		for _, c := range s.params.InitialCookies {
@@ -185,20 +238,62 @@ type targetInfo struct {
 	URL      string `json:"url"`
 }
 
-func (s *Session) attach(ctx context.Context, targetID string) (string, error) {
+// capturedTypes are the targets whose network traffic is watched. Sites such
+// as Slack make their API calls from workers, not from the page itself.
+var capturedTypes = map[string]bool{"page": true, "iframe": true, "worker": true, "shared_worker": true, "service_worker": true}
+
+// attach starts watching a target the browser already runs.
+func (s *Session) attach(ctx context.Context, targetID, kind string) (string, error) {
+	s.mu.Lock()
+	if ready, ok := s.attached[targetID]; ok {
+		// Another caller is attaching it (setup and targetCreated race for
+		// the first tab): wait for that one.
+		s.mu.Unlock()
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if sess := s.pages[targetID]; sess != "" || kind != "page" {
+			return sess, nil
+		}
+		return "", errors.New("could not attach to the browser tab")
+	}
+	ready := make(chan struct{})
+	s.attached[targetID] = ready
+	s.mu.Unlock()
+	defer close(ready)
 	var res struct {
 		SessionID string `json:"sessionId"`
 	}
 	if err := s.cdp.call(ctx, "", "Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true}, &res); err != nil {
 		return "", err
 	}
-	s.mu.Lock()
-	s.sessions[targetID] = res.SessionID
-	s.mu.Unlock()
-	if err := s.cdp.call(ctx, res.SessionID, "Network.enable", map[string]any{"maxPostDataSize": 256 << 10}, nil); err != nil {
-		return "", err
+	return res.SessionID, s.watch(ctx, targetID, res.SessionID, kind, false)
+}
+
+// watch enables capture on an attached target. Pages also auto-attach their
+// dedicated workers and cross-site frames, which arrive as attachedToTarget.
+func (s *Session) watch(ctx context.Context, targetID, sessionID, kind string, waiting bool) error {
+	if kind == "page" {
+		s.mu.Lock()
+		s.pages[targetID] = sessionID
+		s.mu.Unlock()
 	}
-	return res.SessionID, s.cdp.call(ctx, res.SessionID, "Page.enable", nil, nil)
+	err := s.cdp.call(ctx, sessionID, "Network.enable", map[string]any{"maxPostDataSize": 256 << 10}, nil)
+	if err == nil && (kind == "page" || kind == "iframe") {
+		err = s.cdp.call(ctx, sessionID, "Target.setAutoAttach",
+			map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}, nil)
+	}
+	if err == nil && kind == "page" {
+		err = s.cdp.call(ctx, sessionID, "Page.enable", nil, nil)
+	}
+	if waiting {
+		_ = s.cdp.call(ctx, sessionID, "Runtime.runIfWaitingForDebugger", nil, nil)
+	}
+	return err
 }
 
 // onEvent runs on the CDP read loop: record data, never call back synchronously.
@@ -208,29 +303,58 @@ func (s *Session) onEvent(method, sessionID string, raw json.RawMessage) {
 		var ev struct {
 			TargetInfo targetInfo `json:"targetInfo"`
 		}
-		if json.Unmarshal(raw, &ev) != nil || ev.TargetInfo.Type != "page" {
+		if json.Unmarshal(raw, &ev) != nil {
 			return
 		}
-		s.mu.Lock()
-		s.urls[ev.TargetInfo.TargetID] = ev.TargetInfo.URL
-		_, known := s.sessions[ev.TargetInfo.TargetID]
-		s.mu.Unlock()
-		if method == "Target.targetCreated" && !known {
-			// Popups, e.g. "Sign in with Google", get the same capture.
+		ti := ev.TargetInfo
+		if ti.Type == "page" {
+			s.mu.Lock()
+			s.urls[ti.TargetID] = ti.URL
+			s.mu.Unlock()
+		}
+		if method == "Target.targetCreated" && (ti.Type == "page" || ti.Type == "shared_worker" || ti.Type == "service_worker") {
+			// New tabs and popups (e.g. "Sign in with Google", or the tab a
+			// sign-in link opens) get the same capture, and so do workers.
 			go func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
-				_, _ = s.attach(ctx, ev.TargetInfo.TargetID)
+				_, _ = s.attach(ctx, ti.TargetID, ti.Type)
 			}()
 		}
+	case "Target.attachedToTarget":
+		// Auto-attached from a page: a dedicated worker or a cross-site frame.
+		var ev struct {
+			SessionID          string     `json:"sessionId"`
+			TargetInfo         targetInfo `json:"targetInfo"`
+			WaitingForDebugger bool       `json:"waitingForDebugger"`
+		}
+		if json.Unmarshal(raw, &ev) != nil || sessionID == "" || !capturedTypes[ev.TargetInfo.Type] || ev.TargetInfo.Type == "page" {
+			return
+		}
+		ready := make(chan struct{})
+		close(ready)
+		s.mu.Lock()
+		s.attached[ev.TargetInfo.TargetID] = ready
+		s.mu.Unlock()
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = s.watch(ctx, ev.TargetInfo.TargetID, ev.SessionID, ev.TargetInfo.Type, ev.WaitingForDebugger)
+		}()
 	case "Target.targetDestroyed":
 		var ev struct {
 			TargetID string `json:"targetId"`
 		}
 		if json.Unmarshal(raw, &ev) == nil {
 			s.mu.Lock()
+			if sess, ok := s.pages[ev.TargetID]; ok {
+				delete(s.local, sess)
+				delete(s.extracting, sess)
+				delete(s.lastJS, sess)
+			}
 			delete(s.urls, ev.TargetID)
-			delete(s.sessions, ev.TargetID)
+			delete(s.pages, ev.TargetID)
+			delete(s.attached, ev.TargetID)
 			s.mu.Unlock()
 		}
 	case "Network.requestWillBeSent":
@@ -247,7 +371,7 @@ func (s *Session) onEvent(method, sessionID string, raw json.RawMessage) {
 			return
 		}
 		s.mu.Lock()
-		r := s.request(ev.RequestID)
+		r := s.request(sessionID + "/" + ev.RequestID)
 		r.URL = ev.Request.URL
 		mergeHeaders(r, ev.Request.Headers)
 		if ev.Request.PostData != "" {
@@ -265,7 +389,7 @@ func (s *Session) onEvent(method, sessionID string, raw json.RawMessage) {
 		}
 		if json.Unmarshal(raw, &ev) == nil {
 			s.mu.Lock()
-			mergeHeaders(s.request(ev.RequestID), ev.Headers)
+			mergeHeaders(s.request(sessionID+"/"+ev.RequestID), ev.Headers)
 			s.mu.Unlock()
 		}
 	}
@@ -304,7 +428,7 @@ func (s *Session) fetchBody(sessionID, requestID string) {
 	}
 	if s.cdp.call(ctx, sessionID, "Network.getRequestPostData", map[string]any{"requestId": requestID}, &res) == nil {
 		s.mu.Lock()
-		if r := s.reqs[requestID]; r != nil {
+		if r := s.reqs[sessionID+"/"+requestID]; r != nil {
 			r.Body = res.PostData
 		}
 		s.mu.Unlock()
@@ -340,23 +464,31 @@ func (s *Session) run(ctx context.Context) {
 	defer s.cleanup()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	closed := func() {
+		obs := s.snapshot()
+		values, missing := resolve(s.params.Fields, &obs)
+		if len(missing) == 0 {
+			s.finish(values, nil)
+		} else {
+			s.finish(nil, ErrClosed)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			s.finish(nil, ctx.Err())
 			return
 		case <-s.exited:
-			obs := s.snapshot()
-			values, missing := resolve(s.params.Fields, &obs)
-			if len(missing) == 0 {
-				s.finish(values, nil)
-			} else {
-				s.finish(nil, ErrClosed)
-			}
+			closed()
 			return
 		case <-tick.C:
 		}
-		s.poll(ctx)
+		if !s.poll(ctx) {
+			// On macOS the browser keeps running after its last window
+			// closes, so no open page means the user closed the window.
+			closed()
+			return
+		}
 		obs := s.snapshot()
 		values, missing := resolve(s.params.Fields, &obs)
 		if len(missing) == 0 && urlMatches(s.params.WaitForURLPattern, obs.URLs) {
@@ -366,9 +498,35 @@ func (s *Session) run(ctx context.Context) {
 	}
 }
 
-func (s *Session) poll(ctx context.Context) {
+// poll reads cookies, and localStorage from every open page, and starts the
+// connector's ExtractJS in each page that is not already running it: the
+// sign-in can end in a different tab from the one it started in. It reports
+// false once the browser has had no open page for two polls in a row.
+func (s *Session) poll(ctx context.Context) bool {
 	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	var targets struct {
+		TargetInfos []targetInfo `json:"targetInfos"`
+	}
+	if s.cdp.call(callCtx, "", "Target.getTargets", nil, &targets) == nil {
+		open := 0
+		for _, t := range targets.TargetInfos {
+			if t.Type == "page" {
+				open++
+			}
+		}
+		s.mu.Lock()
+		if open == 0 {
+			s.noPages++
+		} else {
+			s.noPages = 0
+		}
+		gone := s.noPages >= 2
+		s.mu.Unlock()
+		if gone {
+			return false
+		}
+	}
 	var cookies struct {
 		Cookies []cookie `json:"cookies"`
 	}
@@ -378,32 +536,49 @@ func (s *Session) poll(ctx context.Context) {
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
-	main := s.mainSess
-	needJS := s.params.ExtractJS != "" && !s.extracting && time.Since(s.lastExtract) > 2*time.Second
-	if needJS {
-		s.extracting, s.lastExtract = true, time.Now()
+	var pages, runJS []string
+	for _, sess := range s.pages {
+		pages = append(pages, sess)
+		if s.params.ExtractJS != "" && !s.extracting[sess] && time.Since(s.lastJS[sess]) > 2*time.Second {
+			s.extracting[sess], s.lastJS[sess] = true, time.Now()
+			runJS = append(runJS, sess)
+		}
 	}
 	s.mu.Unlock()
-	var local struct {
-		Result struct {
-			Value map[string]any `json:"value"`
-		} `json:"result"`
+	for _, sess := range runJS {
+		go s.extract(ctx, sess)
 	}
-	if s.cdp.call(callCtx, main, "Runtime.evaluate", map[string]any{
-		"expression":    `(()=>{try{return Object.fromEntries(Object.entries(localStorage))}catch(e){return {}}})()`,
-		"returnByValue": true,
-	}, &local) == nil {
+	for _, sess := range pages {
+		var local struct {
+			Result struct {
+				Value map[string]any `json:"value"`
+			} `json:"result"`
+		}
+		if s.cdp.call(callCtx, sess, "Runtime.evaluate", map[string]any{
+			"expression":    `(()=>{try{return Object.fromEntries(Object.entries(localStorage))}catch(e){return {}}})()`,
+			"returnByValue": true,
+		}, &local) != nil {
+			continue
+		}
 		m := map[string]string{}
 		for k, v := range local.Result.Value {
 			m[k] = scalar(v)
 		}
 		s.mu.Lock()
-		s.obs.Local = m
+		if _, open := s.extracting[sess]; open || s.params.ExtractJS == "" {
+			s.local[sess] = m
+		}
 		s.mu.Unlock()
 	}
-	if needJS {
-		go s.extract(ctx, main)
+	s.mu.Lock()
+	s.obs.Local = map[string]string{}
+	for _, m := range s.local {
+		for k, v := range m {
+			s.obs.Local[k] = v
+		}
 	}
+	s.mu.Unlock()
+	return true
 }
 
 // extract runs the connector's ExtractJS; it resolves once the page has the
@@ -411,7 +586,9 @@ func (s *Session) poll(ctx context.Context) {
 func (s *Session) extract(ctx context.Context, sessionID string) {
 	defer func() {
 		s.mu.Lock()
-		s.extracting = false
+		if _, open := s.extracting[sessionID]; open {
+			s.extracting[sessionID] = false
+		}
 		s.mu.Unlock()
 	}()
 	var res struct {
@@ -459,5 +636,10 @@ func (s *Session) cleanup() {
 		_ = s.cmd.Process.Kill()
 		<-s.exited
 	}
+	s.cancel()
 	_ = os.RemoveAll(s.dir)
+	live.Lock()
+	delete(live.m, s)
+	live.Unlock()
+	close(s.cleaned)
 }

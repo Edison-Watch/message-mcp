@@ -181,6 +181,10 @@ func run(dataDir, only, httpAddr string) error {
 	if warn := browserlogin.Warning(); warn != "" {
 		log.Warn().Msg(warn)
 	}
+	// Sign-in windows keep a temporary browser profile holding live session
+	// cookies: delete any a killed process left behind, and close ours on exit.
+	browserlogin.SweepStale()
+	defer browserlogin.CloseAll(8 * time.Second)
 	if httpAddr == "" {
 		t.Register(s)
 		log.Info().Str("data_dir", dataDir).Int("networks", len(nets)).Msg("Serving MCP over stdio")
