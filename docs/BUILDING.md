@@ -4,8 +4,8 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 111 MB | |
-| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 57 MB | |
+| **full** (default) | `goolm` | WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 111 MB | 35 MB (gzip) |
+| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 55 MB | 20 MB (gzip) |
 | + Signal | add `signal` | adds Signal | +39 MB | |
 
 Telegram is about 34 MB of the full binary: its whole API schema is generated Go code. LINE is about 20 MB:
