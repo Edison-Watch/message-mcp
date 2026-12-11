@@ -50,7 +50,7 @@ type Connector struct {
 var (
 	_ bridgev2.MatrixConnector           = (*Connector)(nil)
 	_ bridgev2.MatrixConnectorWithServer = (*Connector)(nil)
-	_ bridgev2.MatrixAPI       = (*Intent)(nil)
+	_ bridgev2.MatrixAPI                 = (*Intent)(nil)
 )
 
 func New(store *Store, server, mediaDir string, log zerolog.Logger) *Connector {
