@@ -27,6 +27,17 @@ type Def struct {
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
 	Note string
+	// BrowserFlow is the default flow when message-mcp can open a browser on
+	// the user's machine: the user signs in on the network's own site and the
+	// session is read from that window (see internal/browserlogin).
+	BrowserFlow string
+	// PasswordFlow is the default otherwise (remote mode, no browser found).
+	PasswordFlow string
+	// PasswordNote replaces Note when PasswordFlow is the default.
+	PasswordNote string
+	// Advanced flows need developer credentials. They still work when named
+	// explicitly, but are not advertised to agents.
+	Advanced []string
 }
 
 var registry = []Def{
@@ -41,15 +52,22 @@ var registry = []Def{
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
-		Note: "login with browser cookies from instagram.com"},
+		BrowserFlow: "instagram", Note: "a browser window opens on instagram.com; the user signs in there as usual",
+		PasswordFlow: "instagram-password", PasswordNote: "login with Instagram username and password (entered in a one-use login form), then any code Instagram sends"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
-		Note: "login with browser cookies from facebook.com or messenger.com"},
+		BrowserFlow: "facebook", Note: "a browser window opens on facebook.com; the user signs in there as usual",
+		PasswordFlow: "messenger-lite", PasswordNote: "login with Facebook email or phone and password (entered in a one-use login form), then approve on another device or enter the code Facebook sends",
+		Advanced: []string{"messenger"}},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
-		Note: "login with browser cookies from linkedin.com"},
+		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
+		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
 	{ID: "slack", Name: "Slack", New: func() bridgev2.NetworkConnector { return &slack.SlackConnector{} },
-		Note: "login with browser cookies and token from your Slack workspace"},
+		BrowserFlow: "token", Note: "a browser window opens on slack.com; the user signs in to their workspace as usual (Google/SSO work)",
+		PasswordFlow: "email", PasswordNote: "login with the Slack email address, then the 6-character code Slack emails, then pick the workspace",
+		Advanced: []string{"app"}},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
-		Note: "login with browser cookies from x.com"},
+		BrowserFlow: "cookies", Note: "a browser window opens on x.com; the user signs in there as usual",
+		PasswordFlow: "password", PasswordNote: "login with X username, email or phone and password (entered in a one-use login form), then any code X sends"},
 }
 
 // All returns the networks available in this build, in display order.

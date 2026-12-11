@@ -153,7 +153,7 @@ func TestWebviewRequired(t *testing.T) {
 	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "twitter"},
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{JSRequired: true}}}
 	d := formStatus(t, ls)
-	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.form != nil || !strings.Contains(d["next"].(string), "flow=cookies") {
+	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.form != nil || !strings.Contains(d["next"].(string), "browser") {
 		t.Fatalf("expected supported fallback without opening a listener: %v", d)
 	}
 }

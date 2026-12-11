@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
+	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
 	"github.com/Edison-Watch/message-mcp/internal/mcpbridge"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 )
@@ -39,11 +41,14 @@ const (
 
 // Net is one running network bridge.
 type Net struct {
-	ID     string
-	Name   string
-	Note   string
-	Bridge *bridgev2.Bridge
-	MC     *mcpbridge.Connector
+	ID   string
+	Name string
+	Note string
+	// See networks.Def.
+	BrowserFlow, PasswordFlow, PasswordNote string
+	Advanced                                []string
+	Bridge                                  *bridgev2.Bridge
+	MC                                      *mcpbridge.Connector
 }
 
 type Tools struct {
@@ -55,13 +60,51 @@ type Tools struct {
 	// Remote mode: forms on the public URL, media as content instead of paths.
 	formHost FormHost
 	remote   bool
+	// browser is a local Chromium-based browser used for sign-in windows, or "".
+	browser string
 }
 
-// SetRemote switches the tools to remote mode (see FormHost).
-func (t *Tools) SetRemote(host FormHost) { t.formHost, t.remote = host, true }
+// SetRemote switches the tools to remote mode (see FormHost). The server cannot
+// open windows on the user's machine, so browser sign-in is off.
+func (t *Tools) SetRemote(host FormHost) { t.formHost, t.remote, t.browser = host, true, "" }
 
 func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
-	return &Tools{nets: nets, gate: gate, exportDir: exportDir}
+	return &Tools{nets: nets, gate: gate, exportDir: exportDir, browser: browserlogin.Find()}
+}
+
+// defaultFlow picks the login flow with the least work for the user: a browser
+// window on the network's own site when we can open one, else a password or
+// email-code flow, else the connector's first flow.
+func (t *Tools) defaultFlow(n *Net) string {
+	if t.browser != "" && n.BrowserFlow != "" {
+		return n.BrowserFlow
+	}
+	if n.PasswordFlow != "" {
+		return n.PasswordFlow
+	}
+	if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
+		return flows[0].ID
+	}
+	return ""
+}
+
+// loginNote says how the default flow works.
+func (t *Tools) loginNote(n *Net) string {
+	if t.defaultFlow(n) == n.PasswordFlow && n.PasswordNote != "" {
+		return n.PasswordNote
+	}
+	return n.Note
+}
+
+// advertisedFlows hides flows that need developer credentials (bot tokens).
+func advertisedFlows(n *Net) []bridgev2.LoginFlow {
+	var out []bridgev2.LoginFlow
+	for _, f := range n.Bridge.Network.GetLoginFlows() {
+		if !slices.Contains(n.Advanced, f.ID) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 func jsonResult(v any) (*mcp.CallToolResult, error) {
@@ -134,10 +177,11 @@ func (t *Tools) Register(s *server.MCPServer) {
 	var netLines []string
 	for _, n := range t.nets {
 		var flows []string
-		for _, f := range n.Bridge.Network.GetLoginFlows() {
+		for _, f := range advertisedFlows(n) {
 			flows = append(flows, fmt.Sprintf("%q", f.ID))
 		}
-		netLines = append(netLines, fmt.Sprintf("%s (%s): flows %s; %s", n.ID, n.Name, strings.Join(flows, ", "), n.Note))
+		netLines = append(netLines, fmt.Sprintf("%s (%s): default flow %q: %s (other flows %s)",
+			n.ID, n.Name, t.defaultFlow(n), t.loginNote(n), strings.Join(flows, ", ")))
 	}
 
 	// Accounts
@@ -146,7 +190,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("account_login_start",
 		mcp.WithDescription("Start linking an account. Returns the first login step. Networks:\n"+strings.Join(netLines, "\n")),
 		mcp.WithString("network", mcp.Required(), mcp.Description("Network ID: "+strings.Join(t.netIDs(), ", "))),
-		mcp.WithString("flow", mcp.Description("Login flow ID; defaults to the network's first flow")),
+		mcp.WithString("flow", mcp.Description("Login flow ID. Leave empty: the default is the easiest for the user. Never ask the user for tokens or cookies.")),
 	), t.loginStart)
 	s.AddTool(mcp.NewTool("account_login_submit",
 		mcp.WithDescription("Submit fields for a user-input login step. Enter cookies, passwords, verification codes and tokens only in the local login form."),
@@ -214,10 +258,11 @@ func (t *Tools) networksList(ctx context.Context, _ mcp.CallToolRequest) (*mcp.C
 	var out []map[string]any
 	for _, n := range t.nets {
 		var flows []map[string]string
-		for _, f := range n.Bridge.Network.GetLoginFlows() {
+		for _, f := range advertisedFlows(n) {
 			flows = append(flows, map[string]string{"id": f.ID, "name": fmt.Sprint(f.Name), "description": fmt.Sprint(f.Description)})
 		}
-		out = append(out, map[string]any{"network": n.ID, "name": n.Name, "login": n.Note, "flows": flows})
+		out = append(out, map[string]any{"network": n.ID, "name": n.Name, "login": t.loginNote(n),
+			"default_flow": t.defaultFlow(n), "flows": flows})
 	}
 	return jsonResult(out)
 }
@@ -249,9 +294,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	}
 	flow := req.GetString("flow", "")
 	if flow == "" {
-		if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
-			flow = flows[0].ID
-		}
+		flow = t.defaultFlow(n)
 	}
 	user, err := n.user(ctx)
 	if err != nil {
@@ -268,7 +311,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		return errResult("could not start %s login (flow %q): %v", n.ID, flow, err)
 	}
 	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
-	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost}
+	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser}
 	ls := t.login
 	t.mu.Unlock()
 	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {

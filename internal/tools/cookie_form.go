@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -58,10 +59,18 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	if ls.ctx.Err() != nil {
 		return errResult("login was canceled; restart account linking")
 	}
-	if step.CookiesParams != nil && step.CookiesParams.JSRequired {
-		next := "This login requires a provider webview. Choose another login flow."
-		if ls.net.ID == "twitter" {
-			next = "This X login requires a provider webview. Restart account_login_start with network=twitter and flow=cookies."
+	var browserErr error
+	if step.Type == bridgev2.LoginStepTypeCookies && ls.browser != "" {
+		res, ok, err := ls.browserResult(step)
+		if ok || err != nil {
+			return res, err
+		}
+		browserErr = ls.capture.err
+	}
+	if !formCanSatisfy(step) {
+		next := "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+		if browserErr != nil {
+			next = "The sign-in window failed (" + browserErr.Error() + "). Restart account_login_start to try again."
 		}
 		return jsonResult(map[string]string{"network": ls.net.ID, "status": "unsupported_step", "next": next})
 	}
@@ -80,6 +89,9 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	}
 	desc := describeStep(ls.net.ID, step, nil)
 	desc["login_url"] = ls.form.url
+	if browserErr != nil {
+		desc["note"] = "The sign-in window did not finish (" + browserErr.Error() + "), so this manual form is the fallback. Restarting account_login_start opens a new window."
+	}
 	return jsonResult(desc)
 }
 
@@ -126,6 +138,9 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 		link = origin + path
 	}
 	form := &cookieForm{url: link, step: step, ctx: ctx}
+	// unmount is set once the form is on the public router. Calling it right
+	// after a submit makes the link single-use without waiting for AfterFunc.
+	var unmount atomic.Pointer[func()]
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -178,6 +193,9 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 				return
 			}
 			stop() // Close admission. Verification has its own budget.
+			if u := unmount.Load(); u != nil {
+				(*u)()
+			}
 			err := ls.transition(step, func() (*bridgev2.LoginStep, error) {
 				verifyCtx, cancel := context.WithTimeout(ls.ctx, loginVerificationTimeout)
 				defer cancel()
@@ -199,8 +217,9 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 		}
 	}
 	if ls.formHost != nil {
-		unmount := ls.formHost.Mount(path, http.HandlerFunc(handler))
-		context.AfterFunc(ctx, unmount)
+		u := sync.OnceFunc(ls.formHost.Mount(path, http.HandlerFunc(handler)))
+		unmount.Store(&u)
+		context.AfterFunc(ctx, u)
 		return form, nil
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(handler), ReadTimeout: 15 * time.Second,
