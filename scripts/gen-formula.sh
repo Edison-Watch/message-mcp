@@ -7,7 +7,7 @@ case "$variant" in
   full) prefix=message-mcp; class=MessageMcp; other=message-mcp-lite
         desc="Messaging accounts (WhatsApp, Telegram, Slack, ...) for AI agents over MCP" ;;
   lite) prefix=message-mcp-lite; class=MessageMcpLite; other=message-mcp
-        desc="Messaging accounts for AI agents over MCP (all networks except Telegram, smaller)" ;;
+        desc="Messaging accounts for AI agents over MCP (all networks except Telegram and LINE, smaller)" ;;
   *) echo "variant must be full or lite" >&2; exit 2 ;;
 esac
 base="https://github.com/Edison-Watch/message-mcp/releases/download/v$version"

@@ -38,6 +38,8 @@ var registry = []Def{
 		Note:         "login by phone number, then the code Telegram sends, then 2FA password if set"},
 	{ID: "signal", Name: "Signal", New: nil, // filled in by networks_signal.go when built with -tags signal
 		Note: "login by scanning a QR code in Signal > Settings > Linked devices"},
+	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
+		Note: "login by QR code (default flow): scan it with the LINE app, then enter the PIN shown here on the phone (QR needs Letter Sealing turned on in LINE; if QR fails, use the email flow); or the email flow: email and password, then enter the PIN shown here in the LINE app. Signs out the LINE Chrome extension"},
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
@@ -68,9 +70,17 @@ func All() []Def {
 }
 
 func register(id string, ctor func() bridgev2.NetworkConnector) {
+	registerPatched(id, ctor, nil)
+}
+
+// registerPatched is register plus a PatchExample hook for build-tagged networks.
+func registerPatched(id string, ctor func() bridgev2.NetworkConnector, patch func(string) string) {
 	for i := range registry {
 		if registry[i].ID == id {
 			registry[i].New = ctor
+			if patch != nil {
+				registry[i].PatchExample = patch
+			}
 		}
 	}
 }

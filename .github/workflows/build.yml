@@ -43,7 +43,7 @@ jobs:
           for variant in full lite; do
             scripts/build.sh "${{ matrix.goos }}" "${{ matrix.goarch }}" "${{ inputs.version }}" dist "$variant"
           done
-      - name: Smoke test (both variants start; only full has Telegram)
+      - name: Smoke test (both variants start; only full has Telegram and LINE)
         if: matrix.smoke
         run: |
           for prefix in message-mcp message-mcp-lite; do
@@ -57,7 +57,7 @@ jobs:
               out=$(./smoke/message-mcp --version)
             fi
             echo "$out"
-            if [ "$prefix" = message-mcp ]; then grep -q telegram <<<"$out"; else ! grep -q telegram <<<"$out"; fi
+            if [ "$prefix" = message-mcp ]; then grep -q telegram <<<"$out" && grep -qw LINE <<<"$out"; else ! grep -q telegram <<<"$out" && ! grep -qw LINE <<<"$out"; fi
           done
       - uses: actions/upload-artifact@v4
         with:

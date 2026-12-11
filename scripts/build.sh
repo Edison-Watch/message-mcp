@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build one release binary and package it.
 #   scripts/build.sh <goos> <goarch> <version> [outdir] [full|lite]
-# "lite" leaves out Telegram (-tags notelegram): ~52 MB instead of ~86 MB.
+# "lite" leaves out Telegram and LINE (-tags "notelegram noline"), ~55 MB instead of ~106 MB.
 # Needs a C compiler for the target (cgo: SQLite). On macOS, amd64 is built
 # on arm64 runners with CC="clang -arch x86_64".
 set -euo pipefail
@@ -10,7 +10,7 @@ tags="goolm"
 prefix="message-mcp"
 case "$variant" in
   full) ;;
-  lite) tags="goolm notelegram"; prefix="message-mcp-lite" ;;
+  lite) tags="goolm notelegram noline"; prefix="message-mcp-lite" ;;
   *) echo "variant must be full or lite" >&2; exit 2 ;;
 esac
 mkdir -p "$out"

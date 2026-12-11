@@ -4,13 +4,20 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 86 MB | 27 MB |
-| **lite** | `goolm notelegram` | the same without Telegram | 52 MB | 19 MB |
+| **full** (default) | `goolm` | WhatsApp, Telegram, LINE, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 106 MB | 34 MB (gzip) |
+| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 55 MB | 20 MB (gzip) |
 | + Signal | add `signal` | adds Signal | +39 MB | |
 
-Telegram is 35% of the full binary: its whole API schema is generated Go code.
+Telegram is about 36 MB of the full binary: its whole API schema is generated Go code. LINE is about 14 MB:
+its connector ([beeper/line](https://github.com/beeper/line), MIT) embeds a pure-Go port of LINE's
+secure module for Letter Sealing (E2EE). Leave either out with `notelegram` / `noline`.
 
-## Default build (8 networks, no Signal)
+`third_party/ffmpeg-go` replaces `github.com/u2takey/ffmpeg-go` (see the `replace` in `go.mod`). beeper/line uses that
+library for one video-thumbnail call, and the real module pulls in the AWS SDK; the local copy runs the `ffmpeg`
+command directly and saves about 5 MB. It needs `ffmpeg` on the PATH, as the original library did; without it LINE video
+messages are sent without a thumbnail. The Docker image does not include ffmpeg (it would add over 100 MB).
+
+## Default build (9 networks, no Signal)
 
 Needs Go (the toolchain line in go.mod fetches Go 1.27.2 automatically) and a C compiler (SQLite).
 
@@ -38,7 +45,7 @@ Then build with the `signal` tag, pointing the linker at the library:
 CGO_ENABLED=1 CGO_LDFLAGS="-L/path/to/libsignal/target/release" go build -tags "goolm signal" -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
 
-Sizes today: 86 MB full, 52 MB lite, 125 MB full with Signal.
+Sizes today: 106 MB full, 55 MB lite, about 145 MB full with Signal (Signal adds about 39 MB; not rebuilt since LINE was added).
 
 ## Telegram API credentials
 

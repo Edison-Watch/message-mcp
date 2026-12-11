@@ -1,11 +1,12 @@
 module github.com/Edison-Watch/message-mcp
 
-go 1.26.0
+go 1.27.0
 
 toolchain go1.27.2
 
 require (
 	github.com/MicahParks/keyfunc/v3 v3.9.2
+	github.com/beeper/line v0.0.0-20261207163437-18f366f54cad
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/mark3labs/mcp-go v1.6.0
 	github.com/mattn/go-sqlite3 v1.14.53
@@ -22,7 +23,7 @@ require (
 	go.mau.fi/mautrix-whatsapp v0.2611.1-0.20261130180845-6c85b409c0dd
 	go.mau.fi/util v0.11.2-0.20261124193158-ca7820d78067
 	gopkg.in/yaml.v3 v3.0.1
-	maunium.net/go/mautrix v0.33.1-0.20261130155947-9266e568dc7a
+	maunium.net/go/mautrix v0.33.1-0.20261201134405-8ab817763b0e
 )
 
 require (
@@ -45,6 +46,7 @@ require (
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/coreos/go-systemd/v22 v22.7.0 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
+	github.com/disintegration/imaging v1.6.2 // indirect
 	github.com/elliotchance/orderedmap/v3 v3.1.0 // indirect
 	github.com/emersion/go-vcard v0.0.0-20241024213814-c9703dde27ff // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
@@ -68,6 +70,7 @@ require (
 	github.com/mattn/go-colorable v0.1.15 // indirect
 	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-pointer v0.0.1 // indirect
+	github.com/nyaruka/phonenumbers v1.7.4 // indirect
 	github.com/openziti/secretstream v0.1.53 // indirect
 	github.com/petermattis/goid v0.0.0-20261109124353-7cfa343ad0ab // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
@@ -82,6 +85,7 @@ require (
 	github.com/tidwall/match v1.2.0 // indirect
 	github.com/tidwall/pretty v1.3.0 // indirect
 	github.com/tidwall/sjson v1.2.5 // indirect
+	github.com/u2takey/ffmpeg-go v0.5.0 // indirect
 	github.com/vektah/gqlparser/v2 v2.5.27 // indirect
 	github.com/vmihailenco/msgpack/v5 v5.2.0 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
@@ -117,3 +121,5 @@ require (
 replace github.com/slack-go/slack => github.com/beeper/slackgo v0.0.0-20261123112530-4c5484435938
 
 replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-20261112020631-42bebc180e13
+
+replace github.com/u2takey/ffmpeg-go => ./third_party/ffmpeg-go

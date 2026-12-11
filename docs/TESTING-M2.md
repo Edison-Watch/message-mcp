@@ -10,6 +10,7 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 |---|---|---|---|
 | WhatsApp | `qr`, `phone` | QR scan, or a pairing code typed on the phone | ✅ full round trip |
 | Telegram | `phone`, `qr`, `bot`, `manual` | phone number, then the code from Telegram, then 2FA password. Needs API ID/hash | first step ✅ |
+| LINE | `dev.highest.matrix.line.qr_login`, `dev.highest.matrix.line.email_login` | QR scan in the LINE app, then the PIN shown in the step; or email + password (local form), then the PIN shown in the step, typed in the LINE app. Signs out the LINE Chrome extension | starts ✅; QR blocked by sandbox network |
 | Signal (signal build) | QR | scan in Signal > Settings > Linked devices | starts ✅; QR blocked by sandbox network |
 | Google Messages | `google` | Google cookies (`SAPISID`, `OSID`, ...) from messages.google.com | first step ✅ |
 | Instagram | `android`, `instagram`, `instagram-password` | username + password (or cookies) | first step ✅ |

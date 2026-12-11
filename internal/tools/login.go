@@ -150,6 +150,9 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 		case bridgev2.LoginDisplayTypeCode:
 			out["code"] = p.Data
 			out["next"] = "show the code to the user to enter in the app on their phone, then call account_login_status"
+		case bridgev2.LoginDisplayTypeNothing:
+			// e.g. LINE puts the PIN to type on the phone in the instructions.
+			out["next"] = "show the instructions to the user (they may hold a code to enter in the app on their phone), then call account_login_status"
 		default:
 			out["display"] = p.Data
 			out["next"] = "show this to the user, then call account_login_status"
