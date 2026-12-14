@@ -1,0 +1,161 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/rs/zerolog"
+
+	"maunium.net/go/mautrix/bridgev2"
+
+	"github.com/Edison-Watch/message-mcp/internal/fakenet"
+	"github.com/Edison-Watch/message-mcp/internal/networks"
+	"github.com/Edison-Watch/message-mcp/internal/policy"
+	"github.com/Edison-Watch/message-mcp/internal/remote"
+	"github.com/Edison-Watch/message-mcp/internal/secure"
+)
+
+func newTestTenants(t *testing.T, root string) *tenants {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	box, _ := secure.New(bytes.Repeat([]byte{7}, 32), "test")
+	o := tenantOpts{box: box, gate: policy.DefaultConfig(), forms: remote.NewForms("https://mcp.example.test"),
+		defs: []networks.Def{{ID: "alpha", Name: "Alpha", Server: "alpha.mcp.local",
+			// A fresh connector per start: each user's bridge has its own.
+			New: func() bridgev2.NetworkConnector { return fakenet.New("alpha", "Alpha") }}}}
+	ts := newTenants(ctx, root, o, zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel))
+	t.Cleanup(func() { cancel(); ts.stopAll() })
+	return ts
+}
+
+func callTool(t *testing.T, ts *tenants, subject, name string, args map[string]any) (string, bool) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := ts.mcpFor(ctx, subject)
+	if err != nil {
+		t.Fatalf("%s: %v", subject, err)
+	}
+	c, err := client.NewInProcessClient(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err = c.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	init := mcp.InitializeRequest{}
+	init.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	init.Params.ClientInfo = mcp.Implementation{Name: "t", Version: "0"}
+	if _, err = c.Initialize(ctx, init); err != nil {
+		t.Fatal(err)
+	}
+	req := mcp.CallToolRequest{}
+	req.Params.Name, req.Params.Arguments = name, args
+	res, err := c.CallTool(ctx, req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", subject, name, err)
+	}
+	return res.Content[0].(mcp.TextContent).Text, res.IsError
+}
+
+func TestUsersHaveSeparateAccounts(t *testing.T) {
+	root := t.TempDir()
+	ts := newTestTenants(t, root)
+
+	// Alice links an account; Bob, on the same server, sees none of it.
+	text, _ := callTool(t, ts, "alice", "account_login_start", map[string]any{"network": "alpha"})
+	if !bytes.Contains([]byte(text), []byte("needs_input")) {
+		t.Fatalf("alice login start: %s", text)
+	}
+	text, isErr := callTool(t, ts, "alice", "account_login_submit", map[string]any{"values": map[string]any{"username": "alice_on_alpha"}})
+	if isErr || !bytes.Contains([]byte(text), []byte("complete")) {
+		t.Fatalf("alice login submit: %s", text)
+	}
+	// Bob has no login in progress: Alice's does not leak into his session.
+	if text, isErr = callTool(t, ts, "bob", "account_login_status", nil); !isErr && bytes.Contains([]byte(text), []byte("alice")) {
+		t.Fatalf("bob sees alice's login: %s", text)
+	}
+
+	aliceAccounts, _ := callTool(t, ts, "alice", "accounts_list", nil)
+	var parsed []map[string]any
+	if json.Unmarshal([]byte(aliceAccounts), &parsed) != nil || len(parsed) != 1 {
+		t.Fatalf("alice accounts: %s", aliceAccounts)
+	}
+	bobAccounts, _ := callTool(t, ts, "bob", "accounts_list", nil)
+	if bytes.Contains([]byte(bobAccounts), []byte("alice_on_alpha")) {
+		t.Fatalf("bob sees alice's account: %s", bobAccounts)
+	}
+	bobAudit, _ := callTool(t, ts, "bob", "audit_log", nil)
+	if bytes.Contains([]byte(bobAudit), []byte("alice")) {
+		t.Fatalf("bob sees alice's audit log: %s", bobAudit)
+	}
+
+	// Each user's data lives in their own directory.
+	a, b := userDir(root, "alice"), userDir(root, "bob")
+	if a == b {
+		t.Fatal("users share a directory")
+	}
+	for _, d := range []string{a, b} {
+		if _, err := os.Stat(filepath.Join(d, "alpha.db")); err != nil {
+			t.Fatalf("missing per-user database: %v", err)
+		}
+	}
+}
+
+func TestConcurrentFirstCallsStartOneInstance(t *testing.T) {
+	ts := newTestTenants(t, t.TempDir())
+	var wg sync.WaitGroup
+	got := make([]*tenant, 8)
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got[i], _ = ts.get(context.Background(), "carol")
+		}()
+	}
+	wg.Wait()
+	for _, g := range got {
+		if g == nil || g != got[0] {
+			t.Fatal("concurrent first calls got different instances")
+		}
+	}
+}
+
+func TestSingleOwnerDataMovesToFirstSubject(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"whatsapp.db", "policy.db", "message-mcp.log", "data.key"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "media", "whatsapp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	log := zerolog.Nop()
+	for range 2 { // the second run finds nothing to move
+		if err := adoptSingleOwnerData(root, "owner", log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dest := userDir(root, "owner")
+	for _, name := range []string{"whatsapp.db", "policy.db", "media"} {
+		if _, err := os.Stat(filepath.Join(dest, name)); err != nil {
+			t.Fatalf("%s not moved: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+			t.Fatalf("%s left in the root", name)
+		}
+	}
+	for _, name := range []string{"message-mcp.log", "data.key"} {
+		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+			t.Fatalf("%s should stay in the root: %v", name, err)
+		}
+	}
+}

@@ -48,7 +48,7 @@ type Config struct {
 	Issuer    string   // OAuth issuer, e.g. https://example.authkit.app or https://tenant.us.auth0.com/
 	Audience  string   // expected "aud"; defaults to the MCP resource URL (PublicURL + "/mcp")
 	JWKSURL   string   // optional; discovered from the issuer when empty
-	Subjects  []string // token "sub" values allowed in (the single-owner phase)
+	Subjects  []string // token "sub" values allowed in; each gets separate accounts and data
 	Scopes    []string // advertised in metadata; optional
 }
 
@@ -108,9 +108,9 @@ func ConfigFromEnv() (Config, error) {
 	}
 	if len(c.Subjects) == 0 {
 		// Without an allowlist, anyone the issuer vouches for (every SealGate
-		// user, or anyone who can sign up with the provider) would get this
-		// account's messages. A rejected caller's subject is logged, so the
-		// owner can find theirs by trying once.
+		// user, or anyone who can sign up with the provider) could link
+		// accounts on this server and use its outbound IP. A rejected caller's
+		// subject is logged, so a new user can find theirs by trying once.
 		return c, errors.New("MESSAGE_MCP_ALLOWED_SUBJECTS is required: the token subjects (user IDs) allowed to use this server")
 	}
 	return c, nil
@@ -170,7 +170,7 @@ type Authenticator struct {
 	cfg     Config
 	keyfunc jwt.Keyfunc
 	// OnRejectedSubject, if set, is told the subject of a valid token that is
-	// not on the allowlist (so the owner can find their ID in the logs).
+	// not on the allowlist (so a new user can find their ID in the logs).
 	OnRejectedSubject func(sub string)
 }
 

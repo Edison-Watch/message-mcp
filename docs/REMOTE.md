@@ -1,10 +1,10 @@
-# Remote MCP (hosted, single owner)
+# Remote MCP (hosted, multi-user)
 
 The same binary serves MCP over **Streamable HTTP** with `--http`, so it can run always-on in the
 cloud. The stdio server (the default, no `--http`) is unchanged and needs none of this.
 
 Two auth modes, chosen with `MESSAGE_MCP_AUTH_MODE`. Both verify a signed JWT against the issuer's
-public keys and admit only the owner's subject.
+public keys and admit only the subjects (user IDs) on the allowlist.
 
 | Mode | For | How the caller gets a token |
 |---|---|---|
@@ -15,25 +15,39 @@ public keys and admit only the owner's subject.
                        ┌──────────── edison-jwt (default) ────────────┐
  agent ──▶ SealGate ──▶│ /mcp  Bearer RS256 JWT                       │
            (signed in) │   iss = https://demo-dashboard.sealgate.ai   │
-                       │   aud = message-mcp     sub = owner          │
+                       │   aud = message-mcp     sub = a user         │
                        │   verified via SealGate's /.well-known/jwks  │
                        └──────────────────────────────────────────────┘
  every mode:  /login/<one-time token>  cookie / password forms for linking accounts
               /healthz
 ```
 
-**Single owner:** the server refuses to start without `MESSAGE_MCP_ALLOWED_SUBJECTS`. Every SealGate
-user (or anyone your OAuth provider signs in) can present a valid token; only listed subjects get
-your accounts. Others get 403, and their subject is logged
-(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`), which is how you find your own:
-call the server once through SealGate, copy the subject from the log, set it, redeploy.
+**Users:** the server refuses to start without `MESSAGE_MCP_ALLOWED_SUBJECTS`. Every SealGate
+user (or anyone your OAuth provider signs in) can present a valid token, but only listed subjects
+get in. Others get 403, and their subject is logged
+(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`). To add a user, have them call
+the server once through SealGate, copy the subject from the log, add it to the list, and redeploy.
+
+Each listed user has separate accounts. The server keeps every user's linked accounts, messages,
+media, policy limits and audit log in their own directory, `<data-dir>/users/<hash of subject>/`,
+and gives them their own MCP server. One user cannot see or use another user's accounts. A
+user's networks start on their first call and keep running until the process stops, so they keep
+receiving messages. After a restart, the server reopens every user who has a directory.
+
+The server is sized for a small team (tens of users). Each active user runs a connection to each
+linked network, and all users share one outbound IP, which networks can count against ban limits
+(see the ban-risk chart in the README).
+
+**Upgrading from a single-owner server:** at startup the server moves any data in the root of the
+data directory into the directory of the **first** subject in `MESSAGE_MCP_ALLOWED_SUBJECTS`. Keep
+the existing owner first in the list. The log and `data.key` stay in the root.
 
 ## Environment
 
 | Variable | Mode | Default / example |
 |---|---|---|
 | `MESSAGE_MCP_PUBLIC_URL` | all, required | `https://messages.example.com` |
-| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, required | owner's `sub`, comma-separated if several |
+| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, required | users' `sub` values, comma-separated; the first is the former single owner |
 | `MESSAGE_MCP_DATA_KEY` | all, required on servers | `openssl rand -base64 32`, as a secret |
 | `MESSAGE_MCP_AUTH_MODE` | all | `edison-jwt` |
 | `EDISON_JWT_ISSUER` | edison-jwt | `https://demo-dashboard.sealgate.ai` |
@@ -78,7 +92,7 @@ In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
    to leave out Telegram).
-2. Attach a **volume** at `/data` (sessions, messages, audit log live there).
+2. Attach a **volume** at `/data` (every user's sessions, messages and audit log live there).
 3. Set the variables above (`MESSAGE_MCP_DATA_KEY` as a secret).
 4. Generate a domain; set `MESSAGE_MCP_PUBLIC_URL` to it.
 5. Enable **static outbound IPs** (Pro plan) so networks see one stable IP.

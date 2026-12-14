@@ -48,12 +48,15 @@ func (f *Forms) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r)
 }
 
+// MCPFor returns the MCP server that serves an authenticated subject. Each
+// user gets their own server, so MCP sessions and data never cross users.
+type MCPFor func(ctx context.Context, subject string) (*server.MCPServer, error)
+
 // Handler builds the public router: /mcp (JWT-protected), resource metadata
 // (oauth mode only), login forms and a health check.
-func Handler(mcp *server.MCPServer, auth *Authenticator, forms *Forms) http.Handler {
+func Handler(mcpFor MCPFor, auth *Authenticator, forms *Forms) http.Handler {
 	mux := http.NewServeMux()
-	stream := server.NewStreamableHTTPServer(mcp, server.WithEndpointPath("/mcp"), server.WithHeartbeatInterval(25*time.Second))
-	mux.Handle("/mcp", auth.Middleware(stream))
+	mux.Handle("/mcp", auth.Middleware(perSubject(mcpFor)))
 	if auth.Mode() == ModeOAuth {
 		meta := auth.MetadataHandler()
 		// RFC 9728: clients may query the root form or the path-suffixed form.
@@ -63,6 +66,33 @@ func Handler(mcp *server.MCPServer, auth *Authenticator, forms *Forms) http.Hand
 	mux.Handle("/login/", forms)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return mux
+}
+
+// perSubject sends each request to the Streamable HTTP transport of the
+// caller's own MCP server, creating the transport on the caller's first call.
+func perSubject(mcpFor MCPFor) http.Handler {
+	var mu sync.Mutex
+	streams := map[string]http.Handler{}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sub := Subject(r.Context())
+		mu.Lock()
+		stream := streams[sub]
+		mu.Unlock()
+		if stream == nil {
+			s, err := mcpFor(r.Context(), sub)
+			if err != nil {
+				http.Error(w, "your message accounts could not be opened; try again shortly", http.StatusServiceUnavailable)
+				return
+			}
+			mu.Lock()
+			if stream = streams[sub]; stream == nil {
+				stream = server.NewStreamableHTTPServer(s, server.WithEndpointPath("/mcp"), server.WithHeartbeatInterval(25*time.Second))
+				streams[sub] = stream
+			}
+			mu.Unlock()
+		}
+		stream.ServeHTTP(w, r)
+	})
 }
 
 // Serve runs the HTTP server until ctx is cancelled.
