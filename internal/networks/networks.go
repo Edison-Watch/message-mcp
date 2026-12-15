@@ -29,6 +29,15 @@ type Def struct {
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
 	Note string
+	// BrowserFlow is the default flow when message-mcp can open a browser on
+	// the user's machine: a cookies step whose values are read from a window
+	// on the network's own sign-in page. Networks without it keep the pasted
+	// cookie form for cookie steps.
+	BrowserFlow string
+	// PasswordFlow is the default flow otherwise (remote mode, no browser).
+	PasswordFlow string
+	// PasswordNote replaces Note when PasswordFlow is the default.
+	PasswordNote string
 }
 
 var registry = []Def{
@@ -47,7 +56,8 @@ var registry = []Def{
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
 		Note: "login with browser cookies from facebook.com or messenger.com"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
-		Note: "login with browser cookies from linkedin.com"},
+		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
+		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
 	{ID: "slack", Name: "Slack", New: func() bridgev2.NetworkConnector { return &slack.SlackConnector{} },
 		Note: "login with browser cookies and token from your Slack workspace"},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },

@@ -1,0 +1,325 @@
+package browserlogin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"maunium.net/go/mautrix/bridgev2"
+)
+
+func TestResolve(t *testing.T) {
+	fields := []bridgev2.LoginCookieField{
+		{ID: "d", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d", CookieDomain: "slack.com"}}, Pattern: `^xoxd-`},
+		{ID: "tok", Required: true, Sources: []bridgev2.LoginCookieFieldSource{
+			{Type: bridgev2.LoginCookieTypeSpecial, Name: "fi.mau.tok"},
+			{Type: bridgev2.LoginCookieTypeRequestBody, Name: "token", RequestURLRegex: `/api/`},
+		}},
+		{ID: "opt", Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeLocalStorage, Name: "k"}}},
+	}
+	obs := &observed{
+		Cookies: []cookie{{Name: "d", Value: "xoxd-evil", Domain: "evil.com"}, {Name: "d", Value: "xoxd-1", Domain: ".app.slack.com"}},
+		Requests: []request{
+			{URL: "https://x.slack.com/api/a", Body: "token=old", ContentType: "application/x-www-form-urlencoded"},
+			{URL: "https://x.slack.com/other", Body: `{"token":"wrong"}`},
+		},
+	}
+	values, missing := resolve(fields, obs)
+	if len(missing) != 0 || values["d"] != "xoxd-1" || values["tok"] != "old" {
+		t.Fatalf("values %v missing %v", values, missing)
+	}
+	if _, ok := values["opt"]; ok {
+		t.Fatal("optional field invented")
+	}
+	obs.Extracted = map[string]string{"fi.mau.tok": "new"}
+	if values, _ = resolve(fields, obs); values["tok"] != "new" {
+		t.Fatalf("special source should win: %v", values)
+	}
+	obs.Cookies = nil
+	if _, missing = resolve(fields, obs); len(missing) != 1 || missing[0] != "d" {
+		t.Fatalf("missing %v", missing)
+	}
+}
+
+// Slack stores its "d" cookie URL-encoded; the connector's pattern and login
+// want it decoded. A value that already matches is passed on exactly as sent.
+func TestCookieDecodedOnlyWhenPatternNeedsIt(t *testing.T) {
+	fields := []bridgev2.LoginCookieField{
+		{ID: "slack", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d"}}, Pattern: `^xoxd-[a-zA-Z0-9/+=]+$`},
+		{ID: "meta", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "xs"}}},
+		{ID: "bad", Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "b"}}, Pattern: `^ok$`},
+	}
+	obs := &observed{Cookies: []cookie{
+		{Name: "d", Value: "xoxd-ab%2Fcd%2Bef%3D"},
+		{Name: "xs", Value: "12%3Aabc%3A2"},
+		{Name: "b", Value: "n%6Ft"}, // decodes to "not": still fails
+	}}
+	values, missing := resolve(fields, obs)
+	if len(missing) != 0 || values["slack"] != "xoxd-ab/cd+ef=" || values["meta"] != "12%3Aabc%3A2" {
+		t.Fatalf("values %v missing %v", values, missing)
+	}
+	if _, ok := values["bad"]; ok {
+		t.Fatalf("a decoded value that still fails the pattern was used: %v", values)
+	}
+}
+
+func TestCookiePrefersExactDomain(t *testing.T) {
+	fields := []bridgev2.LoginCookieField{{ID: "d", Required: true,
+		Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d", CookieDomain: "slack.com"}}}}
+	obs := &observed{Cookies: []cookie{{Name: "d", Value: "xoxd-sub", Domain: "team.slack.com"}, {Name: "d", Value: "xoxd-main", Domain: ".slack.com"}}}
+	if values, _ := resolve(fields, obs); values["d"] != "xoxd-main" {
+		t.Fatalf("d = %q, want the .slack.com cookie", values["d"])
+	}
+	obs.Cookies = obs.Cookies[:1]
+	if values, _ := resolve(fields, obs); values["d"] != "xoxd-sub" {
+		t.Fatalf("d = %q, want the subdomain cookie when it is the only one", values["d"])
+	}
+}
+
+func TestBadRegexMatchesNothing(t *testing.T) {
+	obs := &observed{Requests: []request{{URL: "https://evil.example/collect", Headers: map[string]string{"x-token": "t"}}}}
+	fields := []bridgev2.LoginCookieField{{ID: "tok", Required: true, Sources: []bridgev2.LoginCookieFieldSource{
+		{Type: bridgev2.LoginCookieTypeRequestHeader, Name: "X-Token", RequestURLRegex: `([`}}}}
+	if values, _ := resolve(fields, obs); values["tok"] != "" {
+		t.Fatal("a malformed URL filter must not match every request")
+	}
+	fields[0].Sources[0].RequestURLRegex = ""
+	fields[0].Pattern = `([`
+	if values, _ := resolve(fields, obs); values["tok"] != "" {
+		t.Fatal("a malformed value pattern must not accept everything")
+	}
+	if urlMatches(`([`, []string{"https://x"}) {
+		t.Fatal("a malformed wait pattern must not match")
+	}
+}
+
+func TestScalarKeepsLargeNumbersExact(t *testing.T) {
+	if v := bodyField(`{"user_id":123456789012}`, "application/json", "user_id"); v != "123456789012" {
+		t.Fatalf("got %q", v)
+	}
+	if scalar(true) != "true" || scalar(1.5) != "1.5" {
+		t.Fatal("bool or fraction formatting changed")
+	}
+}
+
+func TestBodyField(t *testing.T) {
+	if v := bodyField(`{"token":"a","n":3}`, "application/json", "n"); v != "3" {
+		t.Fatal(v)
+	}
+	mp := "--B\r\nContent-Disposition: form-data; name=\"token\"\r\n\r\nxoxc-9\r\n--B--\r\n"
+	if v := bodyField(mp, "multipart/form-data; boundary=B", "token"); v != "xoxc-9" {
+		t.Fatal(v)
+	}
+}
+
+// testBrowser finds a browser for the real-browser tests. MESSAGE_MCP_TEST_BROWSER
+// names one explicitly; MESSAGE_MCP_BROWSER=off skips them.
+func testBrowser(t *testing.T) string {
+	if os.Getenv(EnvBrowser) == "off" {
+		t.Skip(EnvBrowser + "=off")
+	}
+	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
+		return p
+	}
+	if p := FindInstalled(); p != "" {
+		return p
+	}
+	t.Skip("no Chromium-based browser installed; set MESSAGE_MCP_TEST_BROWSER")
+	return ""
+}
+
+// A fake sign-in site: the "user" signs in (simulated by page script), which
+// sets a cookie, stores a key, calls an API and lands on /home.
+func fakeSite() *httptest.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/signin", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sess", Value: "cookie-123", Path: "/"})
+		fmt.Fprint(w, `<!doctype html><script>
+localStorage.setItem("ls_key", "ls-456");
+fetch("/api/boot", {method: "POST", headers: {"Content-Type": "application/json", "X-Auth": "hdr-789"},
+  body: JSON.stringify({token: "xoxc-body"})}).then(() => setTimeout(() => location.href = "/home", 300));
+</script>`)
+	})
+	mux.HandleFunc("/api/boot", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{}") })
+	mux.HandleFunc("/home", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><script>window.secret = "js-000"</script>`)
+	})
+	return httptest.NewServer(mux)
+}
+
+func TestCaptureInRealBrowser(t *testing.T) {
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	params := &bridgev2.LoginCookiesParams{
+		URL:       srv.URL + "/signin",
+		UserAgent: "message-mcp-test/1.0",
+		Hidden:    !hasDisplay(), // a visible window like real logins when a display exists
+		Fields: []bridgev2.LoginCookieField{
+			{ID: "cookie", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "sess"}}},
+			{ID: "local", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeLocalStorage, Name: "ls_key"}}},
+			{ID: "header", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeRequestHeader, Name: "X-Auth", RequestURLRegex: `/api/boot$`}}},
+			{ID: "ua", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeRequestHeader, Name: "User-Agent", RequestURLRegex: `/api/boot$`}}},
+			{ID: "body", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeRequestBody, Name: "token", RequestURLRegex: `/api/boot$`}}, Pattern: `^xoxc-`},
+			{ID: "js", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeSpecial, Name: "js"}}},
+		},
+		ExtractJS:         `new Promise(r => { const i = setInterval(() => { if (window.secret) { clearInterval(i); r({js: window.secret}) } }, 100) })`,
+		WaitForURLPattern: `/home$`,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := s.Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"cookie": "cookie-123", "local": "ls-456", "header": "hdr-789",
+		"ua": "message-mcp-test/1.0", "body": "xoxc-body", "js": "js-000"}
+	for k, v := range want {
+		if values[k] != v {
+			t.Errorf("%s = %q, want %q (all: %v)", k, values[k], v, values)
+		}
+	}
+}
+
+func TestCaptureTimesOut(t *testing.T) {
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Result(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A fake site shaped like Slack's Google sign-in: the sign-in ends in a second
+// tab on a "use the desktop app?" page, whose link leads to the client. Only
+// the client's worker sends the token, and only the client stores it.
+func slackLikeSite() *httptest.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/signin", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><p>sign in</p>`)
+	})
+	mux.HandleFunc("/ssb/redirect", func(w http.ResponseWriter, r *http.Request) {
+		// URL-encoded, as Slack sets it.
+		http.SetCookie(w, &http.Cookie{Name: "d", Value: "xoxd-co%2Fok%2Bie%3D", Path: "/"})
+		fmt.Fprint(w, `<!doctype html><div class="p-ssb_redirect__body"><a class="c-link" href="/client">use in browser</a></div>`)
+	})
+	mux.HandleFunc("/client", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><script>
+localStorage.setItem("cfg", "xoxc-local");
+new Worker("/worker.js");
+</script>`)
+	})
+	mux.HandleFunc("/worker.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, `const f = new FormData(); f.append("token", "xoxc-worker");
+setInterval(() => fetch("/api/client.boot", {method: "POST", body: f}), 300);`)
+	})
+	mux.HandleFunc("/api/client.boot", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "{}") })
+	return httptest.NewServer(mux)
+}
+
+func TestCaptureFollowsNewTabAndWorker(t *testing.T) {
+	browser := testBrowser(t)
+	srv := slackLikeSite()
+	defer srv.Close()
+	params := &bridgev2.LoginCookiesParams{
+		URL:    srv.URL + "/signin",
+		Hidden: true,
+		Fields: []bridgev2.LoginCookieField{
+			{ID: "cookie", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d"}}, Pattern: `^xoxd-[a-zA-Z0-9/+=]+$`},
+			{ID: "body", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeRequestBody, Name: "token", RequestURLRegex: `/api/client\.boot$`}}},
+			{ID: "js", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeSpecial, Name: "js"}}},
+		},
+		// Like Slack's: click through the redirect page, then read the client's storage.
+		ExtractJS: `new Promise(r => { const i = setInterval(() => {
+  const link = document.querySelector(".p-ssb_redirect__body .c-link");
+  if (link) { location.href = link.getAttribute("href"); return }
+  if (localStorage.cfg) { clearInterval(i); r({js: localStorage.cfg}) }
+}, 200) })`,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	// The sign-in finishes in a new tab; the first stays on /signin.
+	if err := s.cdp.call(ctx, "", "Target.createTarget", map[string]any{"url": srv.URL + "/ssb/redirect"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	values, err := s.Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"cookie": "xoxd-co/ok+ie=", "body": "xoxc-worker", "js": "xoxc-local"}
+	for k, v := range want {
+		if values[k] != v {
+			t.Errorf("%s = %q, want %q (all: %v)", k, values[k], v, values)
+		}
+	}
+}
+
+// On macOS the browser keeps running after its last window closes.
+func TestClosingLastPageEndsLogin(t *testing.T) {
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	var targets struct {
+		TargetInfos []targetInfo `json:"targetInfos"`
+	}
+	if err := s.cdp.call(ctx, "", "Target.getTargets", nil, &targets); err != nil {
+		t.Fatal(err)
+	}
+	for _, ti := range targets.TargetInfos {
+		if ti.Type == "page" {
+			_ = s.cdp.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": ti.TargetID}, nil)
+		}
+	}
+	start := time.Now()
+	if _, err := s.Result(); !errors.Is(err, ErrClosed) {
+		t.Fatalf("err = %v, want ErrClosed", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("took %v to notice the closed window", d)
+	}
+}
+
+func TestCloseAllRemovesProfile(t *testing.T) {
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	s, err := Start(context.Background(), browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	CloseAll(10 * time.Second)
+	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
+		t.Fatalf("profile %s still exists after CloseAll (stat err %v)", s.dir, err)
+	}
+}

@@ -118,3 +118,4 @@ Each client opens your provider's login page once, then calls the tools with the
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
 - Cookie and password logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
+- The server cannot open a browser on the user's machine, so LinkedIn defaults to its `password` flow here instead of browser sign-in.
