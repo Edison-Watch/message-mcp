@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
@@ -22,6 +23,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"github.com/rs/zerolog"
 
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
 )
@@ -96,37 +98,16 @@ type cloudBrowser struct {
 }
 
 func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrowser, error) {
-	path := chromePath()
-	if path == "" {
-		return nil, errors.New("no Chrome on this server")
-	}
-	allocOpts := []chromedp.ExecAllocatorOption{
-		chromedp.ExecPath(path),
-		chromedp.NoFirstRun,
-		chromedp.NoDefaultBrowserCheck,
-		chromedp.Headless,
-		chromedp.WindowSize(browserWidth, browserHeight),
-		// Not "enable-automation": Google refuses sign-in in a browser that says it is automated.
-		chromedp.Flag("disable-blink-features", "AutomationControlled"),
-		chromedp.Flag("disable-dev-shm-usage", true),
-		chromedp.Flag("disable-extensions", true),
-		chromedp.Flag("disable-sync", true),
-		chromedp.Flag("password-store", "basic"),
-		chromedp.Flag("use-mock-keychain", true),
-		chromedp.Flag("lang", "en-US"),
-	}
-	if os.Geteuid() == 0 {
-		// Containers run as root, and Chrome's sandbox refuses root.
-		allocOpts = append(allocOpts, chromedp.NoSandbox)
-	}
 	lifeCtx, lifeCancel := context.WithTimeout(parent, browserLifetime)
-	allocCtx, allocCancel := chromedp.NewExecAllocator(lifeCtx, allocOpts...)
-	ctx, tabCancel := chromedp.NewContext(allocCtx)
-	cancel := func() { tabCancel(); allocCancel(); lifeCancel() }
+	ctx, stop, err := launchChrome(lifeCtx)
+	if err != nil {
+		lifeCancel()
+		return nil, err
+	}
+	cancel := func() { stop(); lifeCancel() }
 	b := &cloudBrowser{ctx: ctx, cancel: cancel, changed: make(chan struct{})}
 
-	// Subscribing starts the browser. Subscribe before the first page loads,
-	// so no request or frame is missed.
+	// Subscribe before the first page loads, so no request or frame is missed.
 	paused := chromedp.Events(ctx, fetch.RequestPaused)
 	frames := chromedp.Events(ctx, page.ScreencastFrame)
 	navigations := chromedp.Events(ctx, page.FrameRequestedNavigation)
@@ -215,6 +196,95 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 		return nil, err
 	}
 	return b, nil
+}
+
+// launchChrome starts a headless Chrome with one tab, and returns the tab's
+// context and the func that stops the browser.
+//
+// A server that runs as root (the Docker image does, to write its volume)
+// does not run Chrome as root: Chrome runs as an unprivileged user, with only
+// the environment it needs and with its sandbox when the host allows one. So
+// a page that broke out of Chrome's renderer could not read the server's data
+// (its directory is 0700) or its secrets (its environment).
+func launchChrome(parent context.Context) (context.Context, context.CancelFunc, error) {
+	path := chromePath()
+	if path == "" {
+		return nil, nil, errors.New("no Chrome on this server")
+	}
+	base := []chromedp.ExecAllocatorOption{
+		chromedp.ExecPath(path),
+		chromedp.NoFirstRun,
+		chromedp.NoDefaultBrowserCheck,
+		chromedp.Headless,
+		chromedp.WindowSize(browserWidth, browserHeight),
+		// Not "enable-automation": Google refuses sign-in in a browser that says it is automated.
+		chromedp.Flag("disable-blink-features", "AutomationControlled"),
+		chromedp.Flag("disable-dev-shm-usage", true),
+		chromedp.Flag("disable-extensions", true),
+		chromedp.Flag("disable-sync", true),
+		chromedp.Flag("password-store", "basic"),
+		chromedp.Flag("use-mock-keychain", true),
+		chromedp.Flag("lang", "en-US"),
+	}
+	run, err := chromeRunAs()
+	if err != nil {
+		return nil, nil, err
+	}
+	try := func(extra ...chromedp.ExecAllocatorOption) (context.Context, context.CancelFunc, error) {
+		allocCtx, allocCancel := chromedp.NewExecAllocator(parent, append(append(base, run.opts...), extra...)...)
+		ctx, tabCancel := chromedp.NewContext(allocCtx)
+		cancel := func() { tabCancel(); allocCancel() }
+		// Starts the browser and its first tab.
+		if err := chromedp.Do(ctx); err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		return ctx, cancel, nil
+	}
+	var ctx context.Context
+	var cancel context.CancelFunc
+	switch {
+	case run.dir == "":
+		// Not root: Chrome's defaults, sandbox included.
+		ctx, cancel, err = try()
+	default:
+		if !noChromeSandbox.Load() {
+			// chromedp turns the sandbox off for root; Chrome is not root here.
+			ctx, cancel, err = try(chromedp.Flag("no-sandbox", false))
+			if err != nil && parent.Err() == nil {
+				// Most container hosts forbid the namespaces Chrome's sandbox
+				// needs. Chrome then still runs as the unprivileged user.
+				noChromeSandbox.Store(true)
+				zerolog.Ctx(parent).Warn().Err(err).Msg("Chrome's sandbox is unavailable on this host; running Chrome as an unprivileged user without it")
+			}
+		}
+		if noChromeSandbox.Load() && ctx == nil {
+			ctx, cancel, err = try(chromedp.NoSandbox)
+		}
+	}
+	if err != nil {
+		run.cleanup()
+		return nil, nil, err
+	}
+	return ctx, func() { cancel(); run.cleanup() }, nil
+}
+
+// noChromeSandbox is set once Chrome's sandbox failed to start on this host,
+// so later browsers do not try it again.
+var noChromeSandbox atomic.Bool
+
+// chromeRun is how Chrome runs: extra allocator options, and the profile
+// directory that cleanup removes ("" when Chrome runs as this process's user
+// and chromedp manages its profile).
+type chromeRun struct {
+	opts []chromedp.ExecAllocatorOption
+	dir  string
+}
+
+func (r chromeRun) cleanup() {
+	if r.dir != "" {
+		_ = os.RemoveAll(r.dir)
+	}
 }
 
 func (b *cloudBrowser) setup() error {
