@@ -10,7 +10,7 @@
 
 Telegram is 35% of the full binary: its whole API schema is generated Go code.
 
-## Default build (8 networks, no Signal)
+## Default build (9 networks, no Signal)
 
 Needs Go (the toolchain line in go.mod fetches Go 1.27.2 automatically) and a C compiler (SQLite).
 
