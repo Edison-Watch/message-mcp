@@ -128,15 +128,18 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	args = append(args, "about:blank")
 	cmd := exec.Command(browserPath, args...)
 	var pipe transport
+	closeChild := func() {}
 	if usePipe {
-		var closeChild func()
 		if pipe, closeChild, err = attachPipes(cmd); err != nil {
 			_ = os.RemoveAll(dir)
 			return nil, err
 		}
-		defer closeChild()
 	}
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	// Drop our copies of the browser's pipe ends at once: if the browser
+	// exits, reads must see EOF and writes must fail instead of blocking.
+	closeChild()
+	if err != nil {
 		if pipe != nil {
 			pipe.close()
 		}

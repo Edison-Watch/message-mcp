@@ -372,3 +372,26 @@ func TestIsSnap(t *testing.T) {
 		t.Fatalf("isSnap(launcher)=%v isSnap(plain)=%v", isSnap(launcher), isSnap(plain))
 	}
 }
+
+// A browser that exits before answering must make Start fail quickly, not
+// wait for the sign-in deadline.
+func TestStartFailsWhenBrowserExitsEarly(t *testing.T) {
+	if !usePipe {
+		t.Skip("pipe transport only")
+	}
+	fake := filepath.Join(t.TempDir(), "fake-browser")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	s, err := Start(ctx, fake, &bridgev2.LoginCookiesParams{URL: "https://example.com/"})
+	if err == nil {
+		s.cancel()
+		t.Fatal("Start succeeded with a browser that exited")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Start took %v to notice the browser exited", d)
+	}
+}
