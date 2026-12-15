@@ -117,5 +117,6 @@ Each client opens your provider's login page once, then calls the tools with the
 
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
-- Cookie and password logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
+- Cookie and password logins open a sign-in page at `<PUBLIC_URL>/login/...`: one link per login, valid 15 minutes, which walks the user through every step (password, 2FA, ...). Each submission is bound to the step it was shown for.
 - The server cannot open a browser on the user's machine, so LinkedIn defaults to its `password` flow here instead of browser sign-in.
+- Steps that only an app's webview can finish (Messenger's "Verify with Google") run in a Chromium on the server, which the sign-in page shows live and the user drives; the image installs `chromium` for this (~250 MB of RAM while a sign-in is open). `MESSAGE_MCP_CHROME` names another browser binary, or `off` to fall back to pasting the return address.

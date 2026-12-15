@@ -11,7 +11,11 @@ RUN tags="goolm"; [ "$VARIANT" = lite ] && tags="goolm notelegram"; \
       -o /out/message-mcp ./cmd/message-mcp
 
 FROM debian:bookworm-slim
+# Chromium runs the sign-in steps that only an app's webview can finish (e.g.
+# Messenger's "Verify with Google"); the user drives it from the sign-in page.
+# Set MESSAGE_MCP_CHROME=off to disable.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata \
+      chromium fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /data
 COPY --from=build /out/message-mcp /usr/local/bin/message-mcp
 # Runs as root: Railway (and most hosts) mount volumes root-owned, so a

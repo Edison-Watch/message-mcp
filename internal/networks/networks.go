@@ -54,7 +54,9 @@ var registry = []Def{
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
 		Note: "login with browser cookies from instagram.com"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
-		Note: "login with browser cookies from facebook.com or messenger.com"},
+		// Email and password on a sign-in page we host, instead of browser cookies.
+		PasswordFlow: "messenger-lite",
+		Note:         "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"); flows \"facebook\" and \"messenger\" take browser cookies instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},

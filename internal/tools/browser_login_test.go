@@ -69,7 +69,7 @@ func TestCookieStepUsesBrowser(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if ls.form != nil {
+	if ls.page != nil {
 		t.Fatal("a manual form was opened")
 	}
 }

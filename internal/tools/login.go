@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,27 @@ type loginSession struct {
 	op     sync.Mutex
 	ctx    context.Context
 	cancel context.CancelFunc
-	form   *cookieForm
-	// formHost, when set, serves credential forms on the public URL (remote mode).
+	// nonce changes with every step; the sign-in page posts it back.
+	nonce string
+	// verifying is set while the sign-in page's submission is being checked.
+	verifying bool
+	// page is the sign-in link, opened at the first step that needs credentials.
+	page *loginPage
+	// notice is shown on the sign-in page until the step changes, e.g. when
+	// the network refuses "try another way".
+	notice string
+	// stopWait and waitDone belong to the Wait of the current display step:
+	// stopWait(ErrLoginStepCancelled) ends it so the user can go back.
+	stopWait context.CancelCauseFunc
+	waitDone chan struct{}
+	// skippedProvider is set once we have tried to leave a provider-window
+	// step (e.g. "Verify with Google") for the list of methods.
+	skippedProvider bool
+	// cloud is the cloud browser of a provider step, while one runs.
+	cloud *cloudBrowser
+	// providerRequired is set when the network refused to leave a provider step.
+	providerRequired bool
+	// formHost, when set, serves the sign-in page on the public URL (remote mode).
 	formHost FormHost
 	// browser, when set, opens sign-in windows for cookies steps (local mode).
 	browser string
@@ -52,6 +72,8 @@ func (ls *loginSession) stop() {
 
 // transition publishes a connector result before another caller can act on it.
 // Status reads use mu separately, so waiting for the network never blocks polling.
+var errStepChanged = errors.New("login step changed; check account_login_status")
+
 func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*bridgev2.LoginStep, error)) error {
 	ls.op.Lock()
 	defer ls.op.Unlock()
@@ -59,22 +81,96 @@ func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*b
 		return err
 	}
 	if ls.currentStep() != expected {
-		return errors.New("login step changed; check account_login_status")
+		return errStepChanged
 	}
 	next, err := call()
+	if errors.Is(err, bridgev2.ErrLoginStepCancelled) {
+		// The user is going back from a display step; tryAnotherWay takes over.
+		return err
+	}
 	ls.mu.Lock()
-	ls.step, ls.err, ls.form = next, err, nil
+	if next != expected {
+		ls.notice = ""
+	}
+	ls.step, ls.err, ls.nonce = next, err, rand.Text()
 	ls.mu.Unlock()
 	if err == nil && next != nil && next.Type == bridgev2.LoginStepTypeDisplayAndWait {
-		go ls.transition(next, func() (*bridgev2.LoginStep, error) {
-			waiter, ok := ls.proc.(bridgev2.LoginProcessDisplayAndWait)
-			if !ok {
-				return nil, errors.New("login process cannot wait")
-			}
-			return waiter.Wait(ls.ctx)
-		})
+		waitCtx, stopWait := context.WithCancelCause(ls.ctx)
+		done := make(chan struct{})
+		ls.mu.Lock()
+		ls.stopWait, ls.waitDone = stopWait, done
+		ls.mu.Unlock()
+		go func() {
+			defer close(done)
+			defer stopWait(nil)
+			_ = ls.transition(next, func() (*bridgev2.LoginStep, error) {
+				waiter, ok := ls.proc.(bridgev2.LoginProcessDisplayAndWait)
+				if !ok {
+					return nil, errors.New("login process cannot wait")
+				}
+				st, err := waiter.Wait(waitCtx)
+				if errors.Is(context.Cause(waitCtx), bridgev2.ErrLoginStepCancelled) {
+					return nil, bridgev2.ErrLoginStepCancelled
+				}
+				return st, err
+			})
+		}()
 	}
 	return err
+}
+
+// canTryAnotherWay reports whether the network lets the user go back from
+// this step, e.g. from a code that never arrives to the list of methods.
+func (ls *loginSession) canTryAnotherWay(step *bridgev2.LoginStep) bool {
+	if _, ok := ls.proc.(bridgev2.LoginProcessStepCancel); !ok || step == nil {
+		return false
+	}
+	switch step.Type {
+	case bridgev2.LoginStepTypeUserInput:
+		return step.UserInputParams != nil && step.UserInputParams.CanCancel
+	case bridgev2.LoginStepTypeDisplayAndWait:
+		return step.DisplayAndWaitParams != nil && step.DisplayAndWaitParams.CanCancel
+	case bridgev2.LoginStepTypeCookies:
+		// Steps finished in a provider window (e.g. "Verify with Google") carry
+		// no CanCancel flag; the network says itself whether it can go back.
+		_, ok := redirectField(step)
+		return ok
+	}
+	return false
+}
+
+// tryAnotherWay goes back from the current step. If the network refuses, the
+// login stays on the step (a display step resumes waiting) and notice says so.
+func (ls *loginSession) tryAnotherWay(step *bridgev2.LoginStep) error {
+	canceler, ok := ls.proc.(bridgev2.LoginProcessStepCancel)
+	if !ok {
+		return errors.New("login process cannot go back")
+	}
+	if step.Type == bridgev2.LoginStepTypeDisplayAndWait {
+		ls.mu.Lock()
+		stop, done := ls.stopWait, ls.waitDone
+		ls.mu.Unlock()
+		if stop != nil {
+			stop(bridgev2.ErrLoginStepCancelled)
+			select {
+			case <-done:
+			case <-ls.ctx.Done():
+				return ls.ctx.Err()
+			}
+		}
+	}
+	return ls.transition(step, func() (*bridgev2.LoginStep, error) {
+		ctx, cancel := context.WithTimeout(ls.ctx, loginVerificationTimeout)
+		defer cancel()
+		next, err := canceler.CancelStep(ctx)
+		if err != nil {
+			ls.mu.Lock()
+			ls.notice = ls.net.Name + " doesn't offer another way at this point."
+			ls.mu.Unlock()
+			return step, nil
+		}
+		return next, nil
+	})
 }
 
 func (ls *loginSession) submit(values map[string]string) error {
@@ -83,7 +179,7 @@ func (ls *loginSession) submit(values map[string]string) error {
 		return errors.New("no login in progress")
 	}
 	if needsLocalForm(step) {
-		return errors.New("enter credentials in the local login form; call account_login_status for the link")
+		return errors.New("the user enters these on the sign-in page; call account_login_status for the link")
 	}
 	if step.Type != bridgev2.LoginStepTypeUserInput {
 		return fmt.Errorf("current step %q does not take input; call account_login_status", step.Type)
@@ -118,6 +214,7 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 	if err != nil {
 		out["status"] = "failed"
 		out["error"] = err.Error()
+		out["next"] = "Tell the user why, then start again with account_login_start if they want to retry."
 		return out
 	}
 	if step == nil {
@@ -127,7 +224,7 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 	out["step"] = string(step.Type)
 	if needsLocalForm(step) {
 		out["status"] = "waiting_for_user"
-		out["next"] = "Show the local login link to the user. They must enter values directly in their browser. Then call account_login_status."
+		out["next"] = "Give the user login_url. They sign in on that page in their browser; you never see what they enter. Then poll account_login_status."
 		return out
 	}
 	if instr := fmt.Sprint(step.Instructions); instr != "" {
@@ -148,6 +245,9 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 				}
 				field["options"] = opts
 				hasOptions = true
+			}
+			if rec := recommendedOption(f); rec != "" {
+				field["recommended"] = rec
 			}
 			fields = append(fields, field)
 		}
@@ -188,8 +288,12 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 
 // stepResult renders a step as JSON, plus a scannable PNG for QR steps
 // (also saved to exportDir, since not every client shows images).
-func stepResult(netID string, step *bridgev2.LoginStep, err error, exportDir string) (*mcp.CallToolResult, error) {
+// extra entries are added to, or override, the description.
+func stepResult(netID string, step *bridgev2.LoginStep, err error, exportDir string, extra map[string]any) (*mcp.CallToolResult, error) {
 	desc := describeStep(netID, step, err)
+	for k, v := range extra {
+		desc[k] = v
+	}
 	var img []byte
 	if err == nil && step != nil && step.Type == bridgev2.LoginStepTypeDisplayAndWait &&
 		step.DisplayAndWaitParams.Type == bridgev2.LoginDisplayTypeQR && step.DisplayAndWaitParams.Data != "" {

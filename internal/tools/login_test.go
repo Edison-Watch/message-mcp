@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -26,7 +27,7 @@ func TestQRStepReturnsImage(t *testing.T) {
 		Type:                 bridgev2.LoginStepTypeDisplayAndWait,
 		DisplayAndWaitParams: &bridgev2.LoginDisplayAndWaitParams{Type: bridgev2.LoginDisplayTypeQR, Data: "sgnl://linkdevice?uuid=test"},
 	}
-	res, err := stepResult("signal", step, nil, dir)
+	res, err := stepResult("signal", step, nil, dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,8 +131,24 @@ func formStatus(t *testing.T, ls *loginSession) map[string]any {
 	return d
 }
 
+var stepNonce = regexp.MustCompile(`name="step" value="([^"]*)"`)
+
+// postForm submits the sign-in page as a browser would: it loads the page
+// first and posts back the step nonce it was rendered with.
 func postForm(t *testing.T, link, origin string, values url.Values, want int) {
 	t.Helper()
+	if values == nil {
+		values = url.Values{}
+	}
+	if !values.Has("step") {
+		if resp, err := http.Get(link); err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if m := stepNonce.FindSubmatch(body); m != nil {
+				values.Set("step", string(m[1]))
+			}
+		}
+	}
 	req, err := http.NewRequest("POST", link, strings.NewReader(values.Encode()))
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +170,7 @@ func TestWebviewRequired(t *testing.T) {
 	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "twitter"},
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{JSRequired: true}}}
 	d := formStatus(t, ls)
-	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.form != nil || !strings.Contains(d["next"].(string), "flow=cookies") {
+	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.page != nil || !strings.Contains(d["next"].(string), "flow=cookies") {
 		t.Fatalf("expected supported fallback without opening a listener: %v", d)
 	}
 }
@@ -184,7 +201,6 @@ func TestStopDuringCookieVerification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	form := ls.form
 	done := make(chan struct{})
 	go func() { defer close(done); postForm(t, link, "http://"+u.Host, nil, http.StatusBadRequest) }()
 	var verifyCtx context.Context
@@ -195,9 +211,12 @@ func TestStopDuringCookieVerification(t *testing.T) {
 		t.Fatal("verification did not start")
 	}
 	deadline, ok := verifyCtx.Deadline()
-	if !ok || time.Until(deadline) > loginVerificationTimeout || time.Until(deadline) < loginVerificationTimeout-5*time.Second || form.ctx.Err() == nil || verifyCtx.Err() != nil {
-		t.Error("verification did not get a fresh independent deadline after admission closed")
+	if !ok || time.Until(deadline) > loginVerificationTimeout || time.Until(deadline) < loginVerificationTimeout-5*time.Second || verifyCtx.Err() != nil {
+		t.Error("verification did not get its own deadline")
 	}
+	// A second submission while the first is being checked is dropped, and
+	// the browser sees the page as it is now.
+	postForm(t, link, "http://"+u.Host, nil, http.StatusOK)
 	if got := formStatus(t, ls)["status"]; got != "processing" {
 		t.Errorf("poll returned %v during verification", got)
 	}
@@ -315,6 +334,6 @@ func TestCookieFormOnPublicHost(t *testing.T) {
 	if got := formStatus(t, ls)["status"]; got != "complete" {
 		t.Fatalf("status %v", got)
 	}
-	// One use only: once submitted the route is unmounted, so a replay finds nothing.
-	postForm(t, link, host.srv.URL, url.Values{"ct0": {"remote-cookie-value"}}, http.StatusNotFound)
+	// The login has ended, so a replay is refused.
+	postForm(t, link, host.srv.URL, url.Values{"ct0": {"remote-cookie-value"}}, http.StatusGone)
 }

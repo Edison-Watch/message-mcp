@@ -1,0 +1,861 @@
+package tools
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"html/template"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mark3labs/mcp-go/mcp"
+	qrcode "github.com/skip2/go-qrcode"
+	"maunium.net/go/mautrix/bridgev2"
+)
+
+const (
+	// loginPageLifetime bounds how long one sign-in link stays usable.
+	loginPageLifetime = 15 * time.Minute
+	// loginVerificationTimeout bounds one submission's check with the network.
+	loginVerificationTimeout = 2 * time.Minute
+	// loginPageGrace keeps the page up after the login ends, to show the result.
+	loginPageGrace = 2 * time.Minute
+)
+
+// The sign-in page. One link per login: it renders whatever step the login is
+// on (credentials, a 2FA code, a choice, "approve on your phone") and moves to
+// the next step on submit, so the user never goes back to the agent mid-login.
+var loginPageTpl = template.Must(template.New("login").Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{{if .Refresh}}<meta http-equiv="refresh" content="3">{{end}}
+<title>Sign in to {{.Network}}</title>
+<style>
+body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f4f5f7;color:#1c1e21;margin:0;padding:24px}
+main{max-width:400px;margin:8vh auto;background:#fff;border-radius:12px;padding:28px;box-shadow:0 1px 3px #0002}
+h1{font-size:20px;margin:0 0 16px}
+p{margin:0 0 16px;white-space:pre-line}
+label{display:block;font-weight:600;margin:0 0 6px}
+input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid #ccd0d5;border-radius:8px;margin:0 0 4px}
+small{display:block;color:#65676b;margin:0 0 14px}
+.field{margin:0 0 14px}
+button{width:100%;font:inherit;font-weight:600;padding:11px;border:0;border-radius:8px;background:#1877f2;color:#fff;cursor:pointer;margin-top:6px}
+.alt{background:#e4e6eb;color:#1c1e21}
+a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:11px;border-radius:8px;background:#fff;color:#1c1e21;border:1px solid #ccd0d5;margin:0 0 16px}
+ol{margin:0 0 16px;padding-left:20px}li{margin:0 0 8px}
+code{font:13px ui-monospace,monospace;background:#f0f2f5;padding:1px 4px;border-radius:4px;word-break:break-all}
+.err{background:#fdecea;color:#8a1c12;border-radius:8px;padding:10px 12px}
+.ok{background:#e7f6ec;color:#14532d;border-radius:8px;padding:10px 12px}
+.code{font:600 28px ui-monospace,monospace;letter-spacing:4px;text-align:center}
+.muted{color:#65676b;font-size:14px}
+img,audio{display:block;max-width:100%;margin:0 auto 14px}
+.screen{position:relative;margin:0 -12px 12px}
+.screen img{width:100%;height:auto;aspect-ratio:{{.ScreenW}}/{{.ScreenH}};border:1px solid #ccd0d5;border-radius:8px;cursor:pointer;touch-action:pan-x;background:#fff;margin:0}
+.screen img.typing{outline:2px solid #1877f2}
+.screen textarea{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none}
+</style></head><body><main>
+<h1>Sign in to {{.Network}}</h1>
+{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+{{if .Done}}<p class="ok">{{.Message}}</p>
+{{else if .Failed}}<p>Ask your assistant to start signing in again.</p>
+{{else}}
+{{if .Message}}<p>{{.Message}}</p>{{end}}
+{{if .Screen}}<div class="screen"><img id="screen" alt="{{.ScreenAlt}}" src="data:,"><textarea id="kbd" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Type into the browser"></textarea></div>
+<script src="{{.Script}}"></script>{{end}}
+{{if .StartBrowser}}<form method="post"><input type="hidden" name="step" value="{{.Nonce}}"><input type="hidden" name="action" value="browser">
+<button type="submit">{{.StartBrowser}}</button></form>{{end}}
+{{if .Link}}<a class="btn" href="{{.Link}}" target="_blank" rel="noopener noreferrer">{{.LinkText}}</a>{{end}}
+{{if .Steps}}<ol>{{range .Steps}}<li>{{.}}</li>{{end}}</ol>{{end}}
+{{range .Attachments}}{{if eq .Kind "audio"}}<audio controls src="{{.Src}}"></audio>{{else}}<img alt="{{.Name}}" src="{{.Src}}">{{end}}{{end}}
+{{if .QR}}<img alt="QR code" src="{{.QR}}" width="256" height="256">{{end}}
+{{if .Code}}<p class="code">{{.Code}}</p>{{end}}
+{{if .Fields}}<form method="post" autocomplete="on">
+<input type="hidden" name="step" value="{{.Nonce}}">
+{{range .Fields}}<div class="field"><label for="f-{{.ID}}">{{.Label}}</label>
+{{if .Options}}<select id="f-{{.ID}}" name="{{.ID}}">{{range .Options}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
+{{else}}<input id="f-{{.ID}}" name="{{.ID}}" type="{{.Type}}"{{if .Autocomplete}} autocomplete="{{.Autocomplete}}"{{end}}{{if .InputMode}} inputmode="{{.InputMode}}"{{end}}{{if .Value}} value="{{.Value}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}} autocapitalize="off" spellcheck="false"{{if .Required}} required{{end}}>{{end}}
+{{if .Hint}}<small>{{.Hint}}</small>{{end}}</div>
+{{end}}<button type="submit">{{.Button}}</button></form>
+{{end}}
+{{if .CanGoBack}}<form method="post"><input type="hidden" name="step" value="{{.Nonce}}"><input type="hidden" name="action" value="another">
+<button type="submit" class="alt">{{.GoBackLabel}}</button></form>{{end}}
+{{if .Refresh}}<p class="muted">This page updates by itself.</p>{{end}}
+{{end}}
+<p class="muted">What you enter here goes only to your message-mcp server, which signs in to {{.Network}} for you. Your assistant never sees it.</p>
+</main></body></html>`))
+
+// FormHost mounts credential forms on a public router (remote mode).
+type FormHost interface {
+	// Origin is the public scheme://host the forms are served from.
+	Origin() string
+	// Mount serves h at path until the returned function is called.
+	Mount(path string, h http.Handler) (unmount func())
+}
+
+// loginPage is the one sign-in link of a login session.
+type loginPage struct {
+	url       string
+	ctx       context.Context
+	close     context.CancelFunc
+	closeOnce sync.Once
+}
+
+// closeSoon takes the page down a little after the login has ended.
+func (p *loginPage) closeSoon() {
+	p.closeOnce.Do(func() { time.AfterFunc(loginPageGrace, p.close) })
+}
+
+// result reports the login to the agent. Once a step needs the user's
+// credentials, it opens the sign-in page; from then on every status carries
+// the same link, and the user finishes all remaining steps there.
+func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	step, err := ls.step, ls.err
+	// A cookies step of a network with browser sign-in (LinkedIn) runs in a
+	// window on the user's computer; the sign-in page is the fallback.
+	var browserErr error
+	if err == nil && step != nil && step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && ls.ctx.Err() == nil {
+		if ls.net.BrowserFlow == "" && step.CookiesParams.JSRequired {
+			next := "This login requires a provider webview. Choose another login flow."
+			if ls.net.ID == "twitter" {
+				next = "This X login requires a provider webview. Restart account_login_start with network=twitter and flow=cookies."
+			}
+			return jsonResult(map[string]string{"network": ls.net.ID, "status": "unsupported_step", "next": next})
+		}
+		if ls.browser != "" && ls.net.BrowserFlow != "" {
+			res, ok, err := ls.browserResult(step)
+			if ok || err != nil {
+				return res, err
+			}
+			browserErr = ls.capture.err
+		}
+		if ls.net.BrowserFlow != "" && !formCanSatisfy(step) {
+			next := "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+			if browserErr != nil {
+				next = "The sign-in window failed (" + browserErr.Error() + "). Restart account_login_start to try again."
+			}
+			return jsonResult(map[string]string{"network": ls.net.ID, "status": "unsupported_step", "next": next})
+		}
+	}
+	if ls.page == nil {
+		if err != nil || step == nil || !needsLocalForm(step) {
+			return stepResult(ls.net.ID, step, err, exportDir, nil)
+		}
+		if ls.ctx.Err() != nil {
+			return errResult("login was canceled; restart account linking")
+		}
+		page, perr := ls.openPage()
+		if perr != nil {
+			return errResult("could not open the sign-in page; restart account linking")
+		}
+		ls.page = page
+	}
+	if ls.verifying {
+		return jsonResult(map[string]string{"network": ls.net.ID, "status": "processing", "next": "The network is checking what the user entered. Poll account_login_status."})
+	}
+	if err != nil || step == nil || step.Type == bridgev2.LoginStepTypeComplete {
+		return stepResult(ls.net.ID, step, err, exportDir, nil)
+	}
+	if ls.page.ctx.Err() != nil {
+		return errResult("the sign-in page expired; restart account linking")
+	}
+	extra := map[string]any{"login_url": ls.page.url}
+	if browserErr != nil {
+		extra["note"] = "The sign-in window did not finish (" + browserErr.Error() + "), so the sign-in page is the fallback. Restarting account_login_start opens a new window."
+	}
+	if !needsLocalForm(step) && step.Type == bridgev2.LoginStepTypeUserInput {
+		extra["next"] = "The user can answer this on the sign-in page (login_url), or you can ask them and call account_login_submit. Then poll account_login_status."
+	} else if step.Type != bridgev2.LoginStepTypeDisplayAndWait {
+		extra["next"] = "Give the user login_url (the same link as before, if they already have it). They finish every step there. Poll account_login_status until it is complete."
+	}
+	return stepResult(ls.net.ID, step, nil, exportDir, extra)
+}
+
+// submitter returns how the connector takes values for this step, and which are required.
+func (ls *loginSession) submitter(step *bridgev2.LoginStep) (func(context.Context, map[string]string) (*bridgev2.LoginStep, error), map[string]bool, error) {
+	required := make(map[string]bool)
+	switch step.Type {
+	case bridgev2.LoginStepTypeCookies:
+		proc, ok := ls.proc.(bridgev2.LoginProcessCookies)
+		if !ok || step.CookiesParams == nil || step.CookiesParams.JSRequired {
+			return nil, nil, errors.New("connector has no cookie login")
+		}
+		for _, f := range step.CookiesParams.Fields {
+			required[f.ID] = f.Required
+		}
+		return proc.SubmitCookies, required, nil
+	case bridgev2.LoginStepTypeUserInput:
+		proc, ok := ls.proc.(bridgev2.LoginProcessUserInput)
+		if !ok || step.UserInputParams == nil {
+			return nil, nil, errors.New("connector has no user input login")
+		}
+		for _, f := range step.UserInputParams.Fields {
+			required[f.ID] = !f.Optional
+		}
+		return proc.SubmitUserInput, required, nil
+	}
+	return nil, nil, errors.New("step takes no input")
+}
+
+// safeLoginError keeps the network's user-facing reason (wrong password,
+// checkpoint, rate limit, ...) and drops everything else: raw connector
+// errors may echo a submitted credential.
+func safeLoginError(err error, values map[string]string) error {
+	msg := "Sign-in failed"
+	var re bridgev2.RespError
+	if errors.As(err, &re) && re.Err != "" {
+		msg = re.Err
+		for _, v := range values {
+			if len(v) >= 4 && strings.Contains(msg, v) {
+				msg = "Sign-in failed"
+				break
+			}
+		}
+	}
+	return errors.New(msg)
+}
+
+func (ls *loginSession) openPage() (*loginPage, error) {
+	ctx, cancel := context.WithTimeout(ls.ctx, loginPageLifetime)
+	// Locally the page gets its own loopback listener; in remote mode it is
+	// mounted on the server's public HTTPS router (see FormHost).
+	var listener net.Listener
+	var host, origin, path string
+	if ls.formHost != nil {
+		path = "/login/" + rand.Text()
+		origin = ls.formHost.Origin()
+	} else {
+		var err error
+		if listener, err = net.Listen("tcp4", "127.0.0.1:0"); err != nil {
+			cancel()
+			return nil, err
+		}
+		host = listener.Addr().String()
+		path = "/" + rand.Text()
+		origin = "http://" + host
+	}
+	page := &loginPage{url: origin + path, ctx: ctx, close: cancel}
+
+	render := func(w http.ResponseWriter, code int, v pageView) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(code)
+		_ = loginPageTpl.Execute(w, v)
+	}
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", pageCSP)
+		if listener != nil && r.Host != host {
+			http.NotFound(w, r)
+			return
+		}
+		if page.ctx.Err() != nil {
+			http.Error(w, "This sign-in link is closed. Ask your assistant to start again.", http.StatusGone)
+			return
+		}
+		if sub, ok := strings.CutPrefix(r.URL.Path, path); ok && strings.HasPrefix(sub, "/") {
+			ls.mu.Lock()
+			b := ls.cloud
+			ls.mu.Unlock()
+			serveBrowser(w, r, b, origin, sub)
+			return
+		}
+		if r.URL.Path != path || r.URL.RawQuery != "" {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			ls.mu.Lock()
+			v := ls.view()
+			ls.mu.Unlock()
+			if v.Done || v.Failed {
+				page.closeSoon()
+			}
+			if v.Screen {
+				v.Script = path + "/viewer.js"
+				w.Header().Set("Content-Security-Policy", viewerCSP)
+			}
+			render(w, http.StatusOK, v)
+		case http.MethodPost:
+			if r.Header.Get("Origin") != origin {
+				http.Error(w, "Invalid origin.", http.StatusForbidden)
+				return
+			}
+			kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if kind != "application/x-www-form-urlencoded" {
+				http.Error(w, "Expected form data.", http.StatusUnsupportedMediaType)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid form.", http.StatusBadRequest)
+				return
+			}
+			ls.mu.Lock()
+			step, nonce := ls.step, ls.nonce
+			if ls.err != nil || step == nil || step.Type == bridgev2.LoginStepTypeComplete {
+				ls.mu.Unlock()
+				http.Error(w, "This sign-in has ended.", http.StatusGone)
+				return
+			}
+			// The nonce ties a submission to the step it was rendered for, so a
+			// stale tab or a double click cannot feed one step's values to the
+			// next. Such a submission is dropped and the browser shown the page
+			// as it is now ("Checking…", or the next step): an error here would
+			// replace the response to the first click, which the user needs.
+			if ls.verifying || r.PostForm.Get("step") != nonce {
+				ls.mu.Unlock()
+				http.Redirect(w, r, path, http.StatusSeeOther)
+				return
+			}
+			if r.PostForm.Get("action") == "browser" {
+				f, ok := redirectField(step)
+				if !ok || !cloudBrowserAvailable() {
+					ls.mu.Unlock()
+					http.Error(w, "This step has no browser.", http.StatusConflict)
+					return
+				}
+				if err := ls.startBrowser(page.ctx, step, f); err != nil {
+					ls.notice = "Could not start the browser on the server. Try again in a moment."
+				}
+				ls.mu.Unlock()
+				http.Redirect(w, r, path, http.StatusSeeOther)
+				return
+			}
+			if r.PostForm.Get("action") == "another" {
+				if !ls.canTryAnotherWay(step) {
+					ls.mu.Unlock()
+					http.Error(w, "This step has no other way.", http.StatusConflict)
+					return
+				}
+				ls.verifying, ls.notice = true, ""
+				ls.stopBrowser()
+				ls.mu.Unlock()
+				err := ls.tryAnotherWay(step)
+				ls.mu.Lock()
+				ls.verifying = false
+				ls.mu.Unlock()
+				if err != nil && !errors.Is(err, errStepChanged) {
+					page.closeSoon()
+					render(w, http.StatusBadRequest, pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."})
+					return
+				}
+				http.Redirect(w, r, path, http.StatusSeeOther)
+				return
+			}
+			submit, required, err := ls.submitter(step)
+			if err != nil {
+				ls.mu.Unlock()
+				http.Error(w, "This step takes no input here.", http.StatusConflict)
+				return
+			}
+			values := make(map[string]string)
+			for id, isRequired := range required {
+				value := r.PostForm.Get(id)
+				if isRequired && value == "" {
+					ls.mu.Unlock()
+					http.Error(w, "A required field is missing.", http.StatusBadRequest)
+					return
+				}
+				if value != "" {
+					values[id] = value
+				}
+			}
+			var landed *url.URL
+			if f, ok := redirectField(step); ok {
+				link, back, perr := redirectFromPaste(f, values[f.ID])
+				if perr != nil {
+					// A bad paste is the user's to fix; the login stays on this step.
+					v := ls.view()
+					v.Error = perr.Error()
+					ls.mu.Unlock()
+					render(w, http.StatusBadRequest, v)
+					return
+				}
+				values[f.ID], landed = link, back
+			}
+			ls.verifying, ls.notice = true, ""
+			ls.stopBrowser()
+			ls.mu.Unlock()
+			err = ls.runSubmit(step, submit, values, landed)
+			ls.mu.Lock()
+			v := ls.view()
+			ls.mu.Unlock()
+			if err != nil {
+				if !v.Failed { // the login was canceled or moved on under us
+					v = pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."}
+				}
+				page.closeSoon()
+				render(w, http.StatusBadRequest, v)
+				return
+			}
+			http.Redirect(w, r, path, http.StatusSeeOther)
+		default:
+			w.Header().Set("Allow", "GET, POST")
+			http.Error(w, "Unsupported method.", http.StatusMethodNotAllowed)
+		}
+	}
+	if ls.formHost != nil {
+		unmount := ls.formHost.Mount(path, http.HandlerFunc(handler))
+		context.AfterFunc(ctx, unmount)
+		return page, nil
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(handler), ReadTimeout: 15 * time.Second,
+		WriteTimeout: loginPageLifetime, MaxHeaderBytes: 16 << 10}
+	srv.SetKeepAlivesEnabled(false)
+	context.AfterFunc(ctx, func() { _ = listener.Close() })
+	go func() { _ = srv.Serve(listener) }()
+	return page, nil
+}
+
+const (
+	pageCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	// The cloud browser viewer runs a script and fetches frames from the page's own server.
+	viewerCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+
+// runSubmit sends a step's values to the network. The caller has set
+// ls.verifying; runSubmit clears it. landed, if set, is the Facebook address
+// Google returned to, which must first be turned into the fb:// link.
+func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.Context, map[string]string) (*bridgev2.LoginStep, error), values map[string]string, landed *url.URL) error {
+	err := ls.transition(step, func() (*bridgev2.LoginStep, error) {
+		verifyCtx, cancel := context.WithTimeout(ls.ctx, loginVerificationTimeout)
+		defer cancel()
+		if landed != nil {
+			f, _ := redirectField(step)
+			link, err := resolveOAuthReturn(verifyCtx, landed)
+			if err != nil {
+				// Not the network's verdict: stay on this step so the user can retry.
+				ls.mu.Lock()
+				ls.notice = err.Error()
+				ls.mu.Unlock()
+				return step, nil
+			}
+			values[f.ID] = link
+		}
+		next, err := submit(verifyCtx, values)
+		if err != nil {
+			return nil, safeLoginError(err, values)
+		}
+		return next, nil
+	})
+	if err == nil {
+		ls.leaveProviderStep()
+	}
+	ls.mu.Lock()
+	ls.verifying = false
+	ls.mu.Unlock()
+	return err
+}
+
+// startBrowser opens the provider in a cloud browser for a provider step.
+// When the provider sends the browser back, the step is submitted from here.
+// Caller holds ls.mu.
+func (ls *loginSession) startBrowser(ctx context.Context, step *bridgev2.LoginStep, f bridgev2.LoginCookieField) error {
+	ls.stopBrowser()
+	ls.notice = ""
+	returned := make(chan string, 1)
+	b, err := startCloudBrowser(ctx, browserOptions{
+		start:    step.CookiesParams.URL,
+		allow:    providerPageAllowed,
+		catch:    providerError,
+		watch:    providerWatched,
+		link:     fbContinueLink,
+		onResult: func(result string) { returned <- result },
+	})
+	if err != nil {
+		return err
+	}
+	ls.cloud = b
+	go func() {
+		select {
+		case result := <-returned:
+			ls.browserReturned(b, step, f, result)
+		case <-b.ctx.Done():
+		}
+	}()
+	return nil
+}
+
+// browserReturned finishes a provider step with what the cloud browser
+// came back with: the app link, or the provider's error address.
+func (ls *loginSession) browserReturned(b *cloudBrowser, step *bridgev2.LoginStep, f bridgev2.LoginCookieField, result string) {
+	ls.mu.Lock()
+	if ls.cloud != b || ls.step != step || ls.err != nil || ls.verifying {
+		ls.mu.Unlock()
+		return
+	}
+	submit, _, err := ls.submitter(step)
+	if err != nil {
+		ls.stopBrowser()
+		ls.mu.Unlock()
+		return
+	}
+	ls.verifying, ls.notice = true, ""
+	// The viewer sees the browser end and reloads into "Checking with ...".
+	ls.stopBrowser()
+	ls.mu.Unlock()
+	_ = ls.runSubmit(step, submit, map[string]string{f.ID: result}, nil)
+}
+
+// The cloud browser may open Google sign-in pages and stops at Facebook's
+// return address. Variables so tests can use a local server.
+var (
+	providerPageAllowed = googleSignInPage
+	providerError       = metaOAuthError
+	providerWatched     = isFacebookPage
+)
+
+// stopBrowser ends the cloud browser, if one runs. Caller holds ls.mu.
+func (ls *loginSession) stopBrowser() {
+	if ls.cloud != nil {
+		ls.cloud.stop()
+		ls.cloud = nil
+	}
+}
+
+type pageView struct {
+	Network     string
+	Message     string
+	Error       string
+	Nonce       string
+	Fields      []fieldView
+	Button      string
+	Attachments []attachmentView
+	QR          template.URL
+	Code        string
+	Refresh     bool
+	CanGoBack   bool // the network offers "try another way" on this step
+	GoBackLabel string
+	Link        string // a provider page the user opens in a new tab
+	LinkText    string
+	Steps       []string
+	// The cloud browser: StartBrowser labels the button that opens it, and
+	// Screen shows it.
+	StartBrowser     string
+	Screen           bool
+	ScreenAlt        string
+	ScreenW, ScreenH int
+	Script           string
+	Done             bool
+	Failed           bool
+}
+
+type fieldView struct {
+	ID, Label, Hint, Type, Autocomplete, InputMode, Value, Placeholder string
+	Required                                                           bool
+	Options                                                            []optionView
+}
+
+type optionView struct{ Value, Label string }
+
+type attachmentView struct {
+	Kind, Name string
+	Src        template.URL
+}
+
+// view renders the session's current state for the sign-in page. Caller holds ls.mu.
+func (ls *loginSession) view() pageView {
+	v := pageView{Network: ls.net.Name, Nonce: ls.nonce, Button: "Continue", GoBackLabel: "Try another way", Error: ls.notice,
+		ScreenW: browserWidth, ScreenH: browserHeight}
+	step := ls.step
+	if ls.err == nil && !ls.verifying {
+		v.CanGoBack = ls.canTryAnotherWay(step)
+	}
+	if field, ok := redirectField(step); ok && ls.err == nil && !ls.verifying {
+		return ls.redirectView(v, step, field)
+	}
+	switch {
+	case ls.err != nil:
+		v.Failed, v.Error = true, ls.err.Error()
+	case ls.verifying:
+		v.Message, v.Refresh = "Checking with "+ls.net.Name+"…", true
+	case step == nil:
+		v.Message, v.Refresh = "Starting…", true
+	case step.Type == bridgev2.LoginStepTypeComplete:
+		v.Done, v.Message = true, "Your account is linked. You can close this tab and go back to your assistant."
+		if step.CompleteParams != nil && step.CompleteParams.UserLogin != nil && step.CompleteParams.UserLogin.RemoteName != "" {
+			v.Message = "Linked as " + step.CompleteParams.UserLogin.RemoteName + ". You can close this tab and go back to your assistant."
+		}
+	case step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && !step.CookiesParams.JSRequired:
+		v.Message = fmt.Sprintf("Sign in at %s in another tab. Use your browser's developer tools to copy the values below from its cookies.", step.CookiesParams.URL)
+		v.Button = "Link account"
+		for _, f := range step.CookiesParams.Fields {
+			var hints []string
+			for _, s := range f.Sources {
+				hints = append(hints, strings.TrimSpace(fmt.Sprintf("%s %s %s", s.Type, s.Name, s.CookieDomain)))
+			}
+			v.Fields = append(v.Fields, fieldView{ID: f.ID, Label: f.ID, Type: "password", Autocomplete: "off",
+				Required: f.Required, Hint: strings.Join(hints, "; ")})
+		}
+	case step.Type == bridgev2.LoginStepTypeUserInput && step.UserInputParams != nil:
+		v.Message = fmt.Sprint(step.Instructions)
+		for _, a := range step.UserInputParams.Attachments {
+			if av, ok := attachmentFor(a); ok {
+				v.Attachments = append(v.Attachments, av)
+			}
+		}
+		for _, f := range step.UserInputParams.Fields {
+			v.Fields = append(v.Fields, fieldFor(f))
+			if f.Type == bridgev2.LoginInputFieldType2FACode {
+				v.GoBackLabel = "Didn't get a code? Try another way"
+			}
+		}
+	case step.Type == bridgev2.LoginStepTypeDisplayAndWait && step.DisplayAndWaitParams != nil:
+		v.Message, v.Refresh = fmt.Sprint(step.Instructions), true
+		p := step.DisplayAndWaitParams
+		switch p.Type {
+		case bridgev2.LoginDisplayTypeQR:
+			if png, err := qrcode.Encode(p.Data, qrcode.Medium, 256); err == nil {
+				v.QR = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png))
+			}
+		case bridgev2.LoginDisplayTypeCode:
+			v.Code = p.Data
+		}
+		if v.Message == "" {
+			v.Message = "Waiting for you to confirm in the " + ls.net.Name + " app…"
+		}
+	default:
+		v.Failed, v.Error = true, "This sign-in step can't be completed here. Ask your assistant to try another sign-in method."
+	}
+	return v
+}
+
+func fieldFor(f bridgev2.LoginInputDataField) fieldView {
+	fv := fieldView{ID: f.ID, Label: fmt.Sprint(f.Name), Hint: fmt.Sprint(f.Description),
+		Placeholder: fmt.Sprint(f.Placeholder), Required: !f.Optional, Type: "text"}
+	if fv.Label == "" {
+		fv.Label = f.ID
+	}
+	secret := false
+	switch f.Type {
+	case bridgev2.LoginInputFieldTypeUsername:
+		fv.Autocomplete = "username"
+	case bridgev2.LoginInputFieldTypeEmail:
+		fv.Type, fv.Autocomplete = "email", "username"
+	case bridgev2.LoginInputFieldTypePhoneNumber:
+		fv.Type, fv.Autocomplete = "tel", "tel"
+	case bridgev2.LoginInputFieldTypePassword:
+		fv.Type, fv.Autocomplete, secret = "password", "current-password", true
+	case bridgev2.LoginInputFieldTypeToken:
+		fv.Type, fv.Autocomplete, secret = "password", "off", true
+	case bridgev2.LoginInputFieldType2FACode:
+		fv.Autocomplete, fv.InputMode, secret = "one-time-code", "numeric", true
+	case bridgev2.LoginInputFieldTypeCaptchaCode:
+		fv.Autocomplete = "off"
+	case bridgev2.LoginInputFieldTypeURL:
+		fv.Type = "url"
+	}
+	if !secret {
+		fv.Value = f.DefaultValue
+	}
+	rec := recommendedOption(f)
+	for _, o := range f.Options {
+		label := fmt.Sprint(o.Label)
+		if label == "" {
+			label = o.Value
+		}
+		ov := optionView{Value: o.Value, Label: label}
+		if o.Value == rec {
+			// First in the list is what the browser preselects.
+			ov.Label += " (recommended)"
+			fv.Options = append([]optionView{ov}, fv.Options...)
+			continue
+		}
+		fv.Options = append(fv.Options, ov)
+	}
+	return fv
+}
+
+// recommendedChoices are the verification methods we steer users to, in order.
+// Approving on a device that is already signed in needs no code to arrive,
+// which is the step that most often fails (SMS and WhatsApp codes from Meta).
+var recommendedChoices = []string{"another device"}
+
+// recommendedOption returns the value of the option to preselect, or "".
+func recommendedOption(f bridgev2.LoginInputDataField) string {
+	for _, want := range recommendedChoices {
+		for _, o := range f.Options {
+			if strings.Contains(strings.ToLower(o.Value+" "+fmt.Sprint(o.Label)), want) {
+				return o.Value
+			}
+		}
+	}
+	return ""
+}
+
+// leaveProviderStep steers away from a provider-window step the first time
+// the network jumps to one (Meta goes straight to "Verify with Google" for
+// some accounts): it takes "try another way" once, so the user gets the list
+// of methods with approving on another device preselected. If the network
+// insists, the provider step stays and says so.
+func (ls *loginSession) leaveProviderStep() {
+	ls.mu.Lock()
+	step := ls.step
+	_, isProvider := redirectField(step)
+	if ls.err != nil || !isProvider || ls.skippedProvider || !ls.canTryAnotherWay(step) {
+		ls.mu.Unlock()
+		return
+	}
+	ls.skippedProvider = true
+	ls.mu.Unlock()
+	if err := ls.tryAnotherWay(step); err != nil {
+		return
+	}
+	ls.mu.Lock()
+	if ls.step == step && ls.notice != "" {
+		// Refused: asking again would only be refused again.
+		ls.notice, ls.providerRequired = "", true
+	}
+	ls.mu.Unlock()
+}
+
+// redirectField finds the field of a step that is finished in a provider
+// window rather than with cookies: the provider sends the browser to a link
+// (for Meta's "Verify with Google", fb://auth-platform-continue/...) that an
+// app's webview would catch. A plain browser cannot open it, so the user
+// pastes it into the page. The field's RequestURLRegex says what it looks like.
+func redirectField(step *bridgev2.LoginStep) (bridgev2.LoginCookieField, bool) {
+	if step == nil || step.Type != bridgev2.LoginStepTypeCookies || step.CookiesParams == nil || len(step.CookiesParams.Fields) != 1 {
+		return bridgev2.LoginCookieField{}, false
+	}
+	f := step.CookiesParams.Fields[0]
+	for _, src := range f.Sources {
+		if src.Type == bridgev2.LoginCookieTypeRedirectURL && src.RequestURLRegex != "" {
+			return f, true
+		}
+	}
+	return bridgev2.LoginCookieField{}, false
+}
+
+func redirectPattern(f bridgev2.LoginCookieField) string {
+	for _, src := range f.Sources {
+		if src.Type == bridgev2.LoginCookieTypeRedirectURL && src.RequestURLRegex != "" {
+			return src.RequestURLRegex
+		}
+	}
+	return ""
+}
+
+// redirectPrefix is the literal start of the link, for instructions ("fb://auth-platform-continue/").
+func redirectPrefix(f bridgev2.LoginCookieField) string {
+	re, err := regexp.Compile(strings.TrimPrefix(redirectPattern(f), "^"))
+	if err != nil {
+		return ""
+	}
+	prefix, _ := re.LiteralPrefix()
+	return prefix
+}
+
+// redirectView renders a provider-window step: open the provider, then paste
+// the address the browser ended up on (or the app link, if it shows one).
+func (ls *loginSession) redirectView(v pageView, step *bridgev2.LoginStep, f bridgev2.LoginCookieField) pageView {
+	provider := "the sign-in provider"
+	if strings.Contains(strings.ToLower(step.StepID), "google") || strings.Contains(step.CookiesParams.URL, "accounts.google.com") {
+		provider = "Google"
+	}
+	v.Message = ls.net.Name + " wants you to confirm it's you with " + provider + "."
+	if ls.providerRequired {
+		v.Message = ls.net.Name + " asks this account to confirm it's you with " + provider + "."
+		v.CanGoBack = false
+	}
+	if instr := fmt.Sprint(step.Instructions); strings.Contains(instr, ". ") {
+		// The network's retry message, e.g. "Google verification failed. Sign in with ...".
+		v.Error = strings.TrimSpace(strings.SplitN(instr, ". ", 2)[0]) + "."
+	}
+	if ls.notice != "" {
+		v.Error = ls.notice
+	}
+	if cloudBrowserAvailable() {
+		// The app-webview step runs in a browser on the server, shown here.
+		if ls.cloud != nil && ls.cloud.alive() {
+			v.Message = "Sign in to " + provider + " in the window below. It's a browser on your message-mcp server, so " +
+				ls.net.Name + " gets the confirmation directly. Click to type; pasting works too."
+			v.Screen, v.ScreenAlt = true, provider+" sign-in"
+			return v
+		}
+		v.StartBrowser = "Continue with " + provider
+		return v
+	}
+	if u, err := url.Parse(step.CookiesParams.URL); err == nil && u.Scheme == "https" {
+		v.Link, v.LinkText = u.String(), "Continue with "+provider
+	}
+	v.Steps = []string{
+		"Click \"Continue with " + provider + "\" and choose your account.",
+		"Your browser may then ask to open an app. Ignore or cancel that prompt; it can't work in a browser.",
+		"Copy the full address of the Facebook page you're on (it starts with https://www.facebook.com/oauth2/redirect/) and paste it below right away. The code in it only works for a few minutes.",
+	}
+	v.Fields = []fieldView{{ID: f.ID, Label: "Address of the page you ended up on", Type: "text", Autocomplete: "off", Required: true,
+		Placeholder: "https://www.facebook.com/oauth2/redirect/?…"}}
+	return v
+}
+
+// redirectFromPaste finds the provider link in what the user pasted: the bare
+// link, an address bar, or a console line around it. For Meta it may instead
+// return the Facebook address the browser landed on (landed), which the server
+// must still resolve with resolveOAuthReturn.
+func redirectFromPaste(f bridgev2.LoginCookieField, pasted string) (link string, landed *url.URL, err error) {
+	prefix := redirectPrefix(f)
+	re, err := regexp.Compile(strings.TrimPrefix(redirectPattern(f), "^"))
+	if err != nil {
+		return "", nil, errors.New("This step can't be completed here. Try another way.")
+	}
+	if loc := re.FindStringIndex(pasted); loc != nil {
+		link := pasted[loc[0]:]
+		if end := strings.IndexAny(link, " \t\r\n'\"<>`"); end >= 0 {
+			link = link[:end]
+		}
+		link = strings.TrimRight(link, ".,;)")
+		u, err := url.Parse(link)
+		if err != nil {
+			return "", nil, errors.New("That link looks cut off. Copy it again, all of it.")
+		}
+		// Meta's link carries the result in context_data; without it the
+		// network would end the whole login.
+		if strings.HasPrefix(link, "fb://") && u.Query().Get("context_data") == "" {
+			return "", nil, errors.New("That link looks cut off. Copy it again, all of it.")
+		}
+		return link, nil, nil
+	}
+	// The provider's own error page (e.g. the user pressed Cancel at Google):
+	// the network handles it and asks again.
+	if u, err := url.Parse(strings.TrimSpace(pasted)); err == nil && u.Scheme == "https" {
+		if frag, _ := url.ParseQuery(u.Fragment); u.Query().Get("error") != "" || frag.Get("error") != "" {
+			return strings.TrimSpace(pasted), nil, nil
+		}
+		if isMetaOAuthReturn(u) {
+			return "", u, nil
+		}
+		return "", nil, errors.New("That address isn't the Facebook page Google sent you back to. Copy the address after choosing your Google account; see step 2.")
+	}
+	return "", nil, errors.New("No link starting with " + prefix + " found in what you pasted. Paste the address of the Facebook page Google sent you back to; see step 2.")
+}
+
+var attachmentKinds = map[string]string{
+	"image/png": "img", "image/jpeg": "img", "image/gif": "img", "image/webp": "img",
+	"audio/ogg": "audio", "audio/mpeg": "audio", "audio/mp4": "audio", "audio/wav": "audio", "audio/webm": "audio",
+}
+
+// attachmentFor inlines a step attachment (e.g. a captcha) as a data URL.
+// Only known media types are accepted, since the type ends up in the URL.
+func attachmentFor(a *bridgev2.LoginUserInputAttachment) (attachmentView, bool) {
+	if a == nil || len(a.Content) == 0 {
+		return attachmentView{}, false
+	}
+	kind, ok := attachmentKinds[a.Info.MimeType]
+	if !ok {
+		return attachmentView{}, false
+	}
+	src := "data:" + a.Info.MimeType + ";base64," + base64.StdEncoding.EncodeToString(a.Content)
+	return attachmentView{Kind: kind, Name: a.FileName, Src: template.URL(src)}, true
+}
