@@ -9,11 +9,11 @@ the login completes, fails or asks for typed input. Sign in in the browser
 window that opens. It gives up after 16 minutes (a sign-in window lives 15).
 The data directory is deleted at the end, and message-mcp deletes the
 browser profile it made when it exits, so the test leaves no session on
-disk, including after Ctrl-C. If message-mcp has to be killed before it
-cleans up, this script deletes the profiles it made during the run.
+disk, including after Ctrl-C. message-mcp runs with its own TMPDIR inside
+the data directory, so even if it has to be killed before it cleans up, its
+sign-in profiles go with that directory, and no other run's are touched.
 """
 
-import glob
 import json
 import os
 import shutil
@@ -29,9 +29,11 @@ def main() -> None:
     binary, network = sys.argv[1], sys.argv[2]
     flow = sys.argv[3] if len(sys.argv) > 3 else ""
     data_dir = tempfile.mkdtemp(prefix="message-mcp-smoke-")
-    started = time.time()
+    tmp_dir = os.path.join(data_dir, "tmp")
+    os.mkdir(tmp_dir, 0o700)
     proc = subprocess.Popen(
         [binary, "-networks", network, "-data-dir", data_dir],
+        env={**os.environ, "TMPDIR": tmp_dir},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -95,14 +97,7 @@ def main() -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
-            # Killed before its own cleanup: delete the sign-in profiles (live
-            # session cookies) made during this run.
-            for d in glob.glob(os.path.join(tempfile.gettempdir(), "message-mcp-login-*")):
-                try:
-                    if os.path.getmtime(d) >= started - 1:
-                        shutil.rmtree(d, ignore_errors=True)
-                except OSError:
-                    pass
+            # Any sign-in profile it left is in tmp_dir, deleted with data_dir.
         # Show why a login failed before the data directory (and its log) goes.
         try:
             with open(f"{data_dir}/message-mcp.log") as log:
