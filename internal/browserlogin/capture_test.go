@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -321,5 +323,52 @@ func TestCloseAllRemovesProfile(t *testing.T) {
 	CloseAll(10 * time.Second)
 	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
 		t.Fatalf("profile %s still exists after CloseAll (stat err %v)", s.dir, err)
+	}
+}
+
+// The browser is driven over pipes: it opens no DevTools port that another
+// local user could attach to (it writes DevToolsActivePort only for a port).
+func TestNoDebuggingListener(t *testing.T) {
+	if !usePipe {
+		t.Skip("Windows uses a localhost port")
+	}
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Product string `json:"product"`
+	}
+	if err := s.cdp.call(ctx, "", "Browser.getVersion", nil, &v); err != nil || v.Product == "" {
+		t.Fatalf("browser not controllable over the pipe: %v %q", err, v.Product)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "DevToolsActivePort")); !os.IsNotExist(err) {
+		t.Fatalf("DevToolsActivePort exists: the browser opened a debugging port (stat err %v)", err)
+	}
+	cancel()
+	_, _ = s.Result()
+}
+
+func TestIsSnap(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Snap is Linux-only")
+	}
+	dir := t.TempDir()
+	launcher := filepath.Join(dir, "chromium-browser")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "chrome")
+	if err := os.WriteFile(plain, []byte("\x7fELF not a script"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !isSnap(launcher) || isSnap(plain) {
+		t.Fatalf("isSnap(launcher)=%v isSnap(plain)=%v", isSnap(launcher), isSnap(plain))
 	}
 }

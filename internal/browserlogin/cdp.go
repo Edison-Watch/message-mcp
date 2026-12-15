@@ -1,20 +1,72 @@
 package browserlogin
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 
 	"github.com/coder/websocket"
 )
 
-// cdp is a minimal Chrome DevTools Protocol client over the browser websocket,
-// using flattened sessions so one connection drives every tab.
+// transport carries CDP messages to and from the browser.
+type transport interface {
+	send(ctx context.Context, msg []byte) error
+	recv() ([]byte, error)
+	close()
+}
+
+// pipeTransport talks to a browser started with --remote-debugging-pipe:
+// commands go to its fd 3, replies come from its fd 4, each message ended by
+// a NUL byte. Nothing listens on the network, so no other local user or
+// process can attach to the sign-in window.
+type pipeTransport struct {
+	mu sync.Mutex
+	w  *os.File
+	r  *bufio.Reader
+	rf *os.File
+}
+
+func (p *pipeTransport) send(_ context.Context, msg []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, err := p.w.Write(append(msg, 0))
+	return err
+}
+
+func (p *pipeTransport) recv() ([]byte, error) {
+	b, err := p.r.ReadBytes(0)
+	if err != nil {
+		return nil, err
+	}
+	return b[:len(b)-1], nil
+}
+
+func (p *pipeTransport) close() { _ = p.w.Close(); _ = p.rf.Close() }
+
+// wsTransport talks to the browser's DevTools websocket (Windows, where Go
+// cannot hand a child process the extra pipes).
+type wsTransport struct{ conn *websocket.Conn }
+
+func (w wsTransport) send(ctx context.Context, msg []byte) error {
+	return w.conn.Write(ctx, websocket.MessageText, msg)
+}
+
+func (w wsTransport) recv() ([]byte, error) {
+	_, data, err := w.conn.Read(context.Background())
+	return data, err
+}
+
+func (w wsTransport) close() { _ = w.conn.Close(websocket.StatusNormalClosure, "") }
+
+// cdp is a minimal Chrome DevTools Protocol client, using flattened sessions
+// so one connection drives every tab.
 type cdp struct {
-	conn    *websocket.Conn
+	t       transport
 	nextID  atomic.Int64
 	mu      sync.Mutex
 	pending map[int64]chan cdpMsg
@@ -44,15 +96,19 @@ func dialCDP(ctx context.Context, wsURL string, onEvent func(string, string, jso
 		return nil, err
 	}
 	conn.SetReadLimit(64 << 20)
-	c := &cdp{conn: conn, pending: map[int64]chan cdpMsg{}, onEvent: onEvent, done: make(chan struct{})}
+	return newCDP(wsTransport{conn}, onEvent), nil
+}
+
+func newCDP(t transport, onEvent func(string, string, json.RawMessage)) *cdp {
+	c := &cdp{t: t, pending: map[int64]chan cdpMsg{}, onEvent: onEvent, done: make(chan struct{})}
 	go c.readLoop()
-	return c, nil
+	return c
 }
 
 func (c *cdp) readLoop() {
 	defer close(c.done)
 	for {
-		_, data, err := c.conn.Read(context.Background())
+		data, err := c.t.recv()
 		if err != nil {
 			c.mu.Lock()
 			c.err = err
@@ -102,7 +158,7 @@ func (c *cdp) call(ctx context.Context, sessionID, method string, params, out an
 	c.pending[id] = ch
 	c.mu.Unlock()
 	data, _ := json.Marshal(cdpMsg{ID: id, Method: method, Params: raw, SessionID: sessionID})
-	if err := c.conn.Write(ctx, websocket.MessageText, data); err != nil {
+	if err := c.t.send(ctx, data); err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
@@ -128,4 +184,4 @@ func (c *cdp) call(ctx context.Context, sessionID, method string, params, out an
 	}
 }
 
-func (c *cdp) close() { _ = c.conn.Close(websocket.StatusNormalClosure, "") }
+func (c *cdp) close() { c.t.close() }

@@ -8,10 +8,13 @@
 package browserlogin
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // EnvBrowser overrides browser discovery with a path to a Chromium-based browser.
@@ -50,6 +53,10 @@ func fromEnv(v string) (path, warning string) {
 		return "", ""
 	}
 	if p, err := exec.LookPath(v); err == nil {
+		if isSnap(p) {
+			return p, EnvBrowser + "=" + v + " is a Snap package. Snap gives it a private /tmp, so message-mcp cannot delete its sign-in profiles; " +
+				"prefer a .deb or other non-Snap browser."
+		}
 		return p, ""
 	}
 	return "", EnvBrowser + "=" + v + " is not an executable, so browser sign-in is off. " +
@@ -58,19 +65,42 @@ func fromEnv(v string) (path, warning string) {
 
 // FindInstalled returns the first installed Chromium-based browser, ignoring
 // MESSAGE_MCP_BROWSER and whether a display exists.
+// Snap-packaged browsers (Ubuntu's default Chromium) are skipped: Snap gives
+// them a private /tmp, so their profile is not where message-mcp can find or
+// delete it.
 func FindInstalled() string {
 	for _, c := range candidates() {
 		if filepath.IsAbs(c) {
-			if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			if st, err := os.Stat(c); err == nil && !st.IsDir() && !isSnap(c) {
 				return c
 			}
 			continue
 		}
-		if p, err := exec.LookPath(c); err == nil {
+		if p, err := exec.LookPath(c); err == nil && !isSnap(p) {
 			return p
 		}
 	}
 	return ""
+}
+
+// isSnap reports whether path is a Snap package's binary, or a launcher script
+// for one, such as Ubuntu's /usr/bin/chromium-browser.
+func isSnap(path string) bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil && (strings.HasPrefix(real, "/snap/") || real == "/usr/bin/snap") {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 4096)
+	n, _ := io.ReadFull(f, head)
+	head = head[:n]
+	return bytes.HasPrefix(head, []byte("#!")) && bytes.Contains(head, []byte("/snap/"))
 }
 
 func candidates() []string {

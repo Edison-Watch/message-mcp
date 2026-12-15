@@ -103,7 +103,6 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 		return nil, err
 	}
 	args := []string{
-		"--remote-debugging-port=0",
 		"--user-data-dir=" + dir,
 		"--no-first-run", "--no-default-browser-check", "--disable-sync",
 		"--password-store=basic", "--use-mock-keychain",
@@ -121,9 +120,26 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 		// Chromium refuses to start as root (containers) unless its sandbox is off.
 		args = append(args, "--no-sandbox")
 	}
+	if usePipe {
+		args = append(args, "--remote-debugging-pipe")
+	} else {
+		args = append(args, "--remote-debugging-port=0")
+	}
 	args = append(args, "about:blank")
 	cmd := exec.Command(browserPath, args...)
+	var pipe transport
+	if usePipe {
+		var closeChild func()
+		if pipe, closeChild, err = attachPipes(cmd); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
+		defer closeChild()
+	}
 	if err := cmd.Start(); err != nil {
+		if pipe != nil {
+			pipe.close()
+		}
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("could not open browser: %w", err)
 	}
@@ -139,9 +155,14 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	live.m[s] = struct{}{}
 	live.Unlock()
 
-	wsURL, err := s.devtoolsURL(ctx)
-	if err == nil {
-		s.cdp, err = dialCDP(ctx, wsURL, s.onEvent)
+	if pipe != nil {
+		s.cdp = newCDP(pipe, s.onEvent)
+	} else {
+		var wsURL string
+		wsURL, err = s.devtoolsURL(ctx)
+		if err == nil {
+			s.cdp, err = dialCDP(ctx, wsURL, s.onEvent)
+		}
 	}
 	if err == nil {
 		err = s.setup(ctx)
