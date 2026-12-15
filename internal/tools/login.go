@@ -70,10 +70,10 @@ func (ls *loginSession) stop() {
 	ls.proc.Cancel()
 }
 
-// transition publishes a connector result before another caller can act on it.
-// Status reads use mu separately, so waiting for the network never blocks polling.
 var errStepChanged = errors.New("login step changed; check account_login_status")
 
+// transition publishes a connector result before another caller can act on it.
+// Status reads use mu separately, so waiting for the network never blocks polling.
 func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*bridgev2.LoginStep, error)) error {
 	ls.op.Lock()
 	defer ls.op.Unlock()

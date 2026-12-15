@@ -7,6 +7,9 @@ import (
 	"os"
 )
 
+// chromeUserOK says whether Chrome can run here: never as root.
+func chromeUserOK() bool { return os.Geteuid() != 0 }
+
 // chromeRunAs returns how to run Chrome: as this process's user. Root is
 // refused; only the Linux build can hand Chrome to an unprivileged user.
 func chromeRunAs() (chromeRun, error) {

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,19 @@ func noCloudBrowser(t *testing.T) {
 	t.Helper()
 	cloudBrowserAvailable = func() bool { return false }
 	t.Cleanup(func() { cloudBrowserAvailable = func() bool { return chromePath() != "" } })
+}
+
+func TestSandboxFailure(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"chrome failed to start:\n[1:1:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox! ...": true,
+		"chrome failed to start:\nFailed to move to new namespace: errno = Operation not permitted":  true,
+		"chrome failed to start:\n[1:1:ERROR:ozone_platform.cc] Missing X server or $DISPLAY":        false,
+		"context deadline exceeded": false,
+	} {
+		if got := sandboxFailure(errors.New(msg)); got != want {
+			t.Errorf("sandboxFailure(%q) = %v", msg, got)
+		}
+	}
 }
 
 func TestProviderPages(t *testing.T) {
@@ -180,8 +194,10 @@ func cloudBrowserRun(t *testing.T, how string) {
 	if internalHits.Load() != 0 {
 		t.Fatalf("the browser reached a host off the allowlist %d times", internalHits.Load())
 	}
-	if pixelHits.Load() == 0 {
-		t.Fatal("an allowed image did not load")
+	for deadline := time.Now().Add(10 * time.Second); pixelHits.Load() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("an allowed image did not load")
+		}
 	}
 	send(browserInput{Type: "key", Key: "F12"}, http.StatusBadRequest)
 	send(browserInput{Type: "click", X: 0.5, Y: 0.2}, http.StatusNoContent)

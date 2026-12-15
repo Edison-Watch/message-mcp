@@ -66,7 +66,7 @@ var chromePath = sync.OnceValue(func() string {
 
 // cloudBrowserAvailable reports whether this server can run a cloud browser.
 // A variable so tests can turn it off.
-var cloudBrowserAvailable = func() bool { return chromePath() != "" }
+var cloudBrowserAvailable = func() bool { return chromePath() != "" && chromeUserOK() }
 
 type browserOptions struct {
 	start string
@@ -149,7 +149,7 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 				continue
 			}
 			switch {
-			case perr == nil && opts.catch(u):
+			case perr == nil && ev.ResourceType == network.ResourceTypeDocument && opts.catch(u):
 				_, _ = chromedp.Call(ctx, fetch.FailRequest, fetch.FailRequestParams{RequestID: ev.RequestID, ErrorReason: network.ErrorReasonAborted})
 				report(u.String())
 			case perr == nil && allowed(ev.ResourceType, u):
@@ -260,7 +260,7 @@ func launchChrome(parent context.Context) (context.Context, context.CancelFunc, 
 		if !noChromeSandbox.Load() {
 			// chromedp turns the sandbox off for root; Chrome is not root here.
 			ctx, cancel, err = try(chromedp.Flag("no-sandbox", false))
-			if err != nil && parent.Err() == nil {
+			if err != nil && parent.Err() == nil && sandboxFailure(err) {
 				// Most container hosts forbid the namespaces Chrome's sandbox
 				// needs. Chrome then still runs as the unprivileged user.
 				noChromeSandbox.Store(true)
@@ -281,6 +281,15 @@ func launchChrome(parent context.Context) (context.Context, context.CancelFunc, 
 // noChromeSandbox is set once Chrome's sandbox failed to start on this host,
 // so later browsers do not try it again.
 var noChromeSandbox atomic.Bool
+
+// sandboxFailure says whether Chrome failed to start for want of its sandbox
+// ("No usable sandbox!", or the namespaces it could not create), as Chrome
+// printed it into the error. Any other failure is not a reason to drop it.
+func sandboxFailure(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no usable sandbox") || strings.Contains(msg, "sandbox_linux") ||
+		strings.Contains(msg, "zygote") || strings.Contains(msg, "namespace")
+}
 
 // chromeRun is how Chrome runs: extra allocator options, and the profile
 // directory that cleanup removes ("" when Chrome runs as this process's user

@@ -214,13 +214,26 @@ func safeLoginError(err error, values map[string]string) error {
 	if errors.As(err, &re) && re.Err != "" {
 		msg = re.Err
 		for _, v := range values {
-			if len(v) >= 4 && strings.Contains(msg, v) {
+			if echoes(msg, v) {
 				msg = "Sign-in failed"
 				break
 			}
 		}
 	}
 	return errors.New(msg)
+}
+
+// echoes says whether msg quotes v. A short value (a PIN, a code) counts only
+// as a whole word, so "1" does not match "Try again in 10 minutes".
+func echoes(msg, v string) bool {
+	v = strings.TrimSpace(v)
+	switch {
+	case v == "":
+		return false
+	case len(v) >= 4:
+		return strings.Contains(msg, v)
+	}
+	return regexp.MustCompile(`(^|[^\pL\pN])` + regexp.QuoteMeta(v) + `($|[^\pL\pN])`).MatchString(msg)
 }
 
 func (ls *loginSession) openPage() (*loginPage, error) {

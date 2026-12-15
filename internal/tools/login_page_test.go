@@ -479,6 +479,36 @@ func TestFetchMetaOAuthReturn(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "200 ") || strings.Contains(err.Error(), "code=") {
 		t.Fatalf("want a reason without the code, got %v", err)
 	}
+
+	// A network error names the cause, not the address with the code.
+	closed := httptest.NewServer(http.NotFoundHandler())
+	metaOAuthBase = closed.URL
+	closed.Close()
+	_, err = fetchMetaOAuthReturn(t.Context(), landed("SECRETCODE"))
+	if err == nil || strings.Contains(err.Error(), "SECRETCODE") || !strings.Contains(err.Error(), "could not reach Facebook") {
+		t.Fatalf("want the cause without the code, got %v", err)
+	}
+}
+
+func TestSignInErrorEchoes(t *testing.T) {
+	for _, c := range []struct {
+		msg, v string
+		want   bool
+	}{
+		{"Code 123 is wrong", "123", true},
+		{"123 is wrong", "123", true},
+		{"wrong code (42)", "42", true},
+		{"Try again in 10 minutes", "1", false},
+		{"Enter the 6-digit code", "6", true},
+		{"Wrong password hunter2", "hunter2", true},
+		{"Wrong password", "", false},
+		{"Wrong password", "  ", false},
+		{"Account a1b2 locked", "a1", false},
+	} {
+		if got := echoes(c.msg, c.v); got != c.want {
+			t.Errorf("echoes(%q, %q) = %v", c.msg, c.v, got)
+		}
+	}
 }
 
 func TestGooglePasteParsing(t *testing.T) {

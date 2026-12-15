@@ -99,14 +99,22 @@
       send({ t: "key", key: "Enter" });
     }
   });
+  // The server takes at most 4096 bytes of text at once: send it in pieces
+  // of 1000 characters (code points, so no emoji is split), at most 4000 bytes.
+  const sendText = (text) => {
+    const chars = Array.from(text);
+    for (let i = 0; i < chars.length; i += 1000) {
+      send({ t: "text", text: chars.slice(i, i + 1000).join("") });
+    }
+  };
   kbd.addEventListener("paste", (e) => {
     e.preventDefault();
     const text = e.clipboardData.getData("text/plain");
-    if (text) send({ t: "text", text });
+    if (text) sendText(text);
   });
   const flush = () => {
     if (kbd.value) {
-      send({ t: "text", text: kbd.value });
+      sendText(kbd.value);
       kbd.value = "";
     }
   };

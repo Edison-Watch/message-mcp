@@ -22,6 +22,20 @@ func chromeUsers() []string {
 	return []string{"chrome", "nobody"}
 }
 
+// chromeUser is the unprivileged account Chrome runs as, or nil if there is none.
+func chromeUser() *user.User {
+	for _, name := range chromeUsers() {
+		if found, err := user.Lookup(name); err == nil && found.Uid != "0" {
+			return found
+		}
+	}
+	return nil
+}
+
+// chromeUserOK says whether Chrome can run here: as this user when not root,
+// else as an unprivileged account.
+func chromeUserOK() bool { return os.Geteuid() != 0 || chromeUser() != nil }
+
 // chromeRunAs returns how to run Chrome. As root, Chrome runs as an
 // unprivileged user, with a profile directory of its own and only the
 // environment it needs, not the server's (which holds its secrets).
@@ -29,13 +43,7 @@ func chromeRunAs() (chromeRun, error) {
 	if os.Geteuid() != 0 {
 		return chromeRun{}, nil
 	}
-	var u *user.User
-	for _, name := range chromeUsers() {
-		if found, err := user.Lookup(name); err == nil && found.Uid != "0" {
-			u = found
-			break
-		}
-	}
+	u := chromeUser()
 	if u == nil {
 		return chromeRun{}, fmt.Errorf("this server runs as root and will not run Chrome as root: create an unprivileged user %q, or name one in MESSAGE_MCP_CHROME_USER", chromeUsers()[0])
 	}
@@ -44,7 +52,9 @@ func chromeRunAs() (chromeRun, error) {
 	if err := errors.Join(err1, err2); err != nil {
 		return chromeRun{}, err
 	}
-	dir, err := os.MkdirTemp("", "message-mcp-chrome-")
+	// Under /tmp, which every user can traverse; the server's own TMPDIR may
+	// sit in a directory only root can enter.
+	dir, err := os.MkdirTemp("/tmp", "message-mcp-chrome-")
 	if err != nil {
 		return chromeRun{}, err
 	}

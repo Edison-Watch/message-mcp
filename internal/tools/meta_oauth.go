@@ -67,12 +67,21 @@ func fetchMetaOAuthReturn(ctx context.Context, landed *url.URL) (string, error) 
 		req.Header.Set("Accept", "text/html,application/xhtml+xml")
 		resp, err := client.Do(req)
 		if err != nil {
+			// A *url.Error quotes the address, whose query holds Google's code.
+			var uerr *url.Error
+			if errors.As(err, &uerr) {
+				err = uerr.Err
+			}
 			return "", fmt.Errorf("could not reach Facebook: %w", err)
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 		resp.Body.Close()
 		// Only the scheme, host and path go into messages: queries carry codes.
-		trail = append(trail, fmt.Sprintf("%d %s%s", resp.StatusCode, next.Host, next.Path))
+		hop := fmt.Sprintf("%d %s%s", resp.StatusCode, next.Host, next.Path)
+		if readErr != nil {
+			hop += " (body cut off: " + readErr.Error() + ")"
+		}
+		trail = append(trail, hop)
 
 		loc := resp.Header.Get("Location")
 		if link := fbContinueLink.FindString(loc); link != "" {
@@ -85,7 +94,11 @@ func fetchMetaOAuthReturn(ctx context.Context, landed *url.URL) (string, error) 
 			break
 		}
 		u, err := next.Parse(loc)
-		if err != nil || (u.Host != base.Host && (u.Scheme != "https" || !strings.HasSuffix(strings.ToLower(u.Hostname()), ".facebook.com"))) {
+		// Only to Facebook, and never down to plain http: the next request
+		// carries the code.
+		sameHost := u != nil && u.Host == base.Host && u.Scheme == base.Scheme
+		otherFacebook := u != nil && u.Scheme == "https" && strings.HasSuffix(strings.ToLower(u.Hostname()), ".facebook.com")
+		if err != nil || !(sameHost || otherFacebook) {
 			trail = append(trail, "→ "+redactURL(u))
 			break
 		}

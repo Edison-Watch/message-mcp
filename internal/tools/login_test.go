@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -140,13 +141,20 @@ func postForm(t *testing.T, link, origin string, values url.Values, want int) {
 	if values == nil {
 		values = url.Values{}
 	}
+	// A page with no form (a step without fields, or one being checked) has
+	// no step to submit; the post then goes without one, and says so below.
+	noStep := ""
 	if !values.Has("step") {
-		if resp, err := http.Get(link); err == nil {
-			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if m := stepNonce.FindSubmatch(body); m != nil {
-				values.Set("step", string(m[1]))
-			}
+		resp, err := http.Get(link)
+		if err != nil {
+			t.Fatalf("loading the page for its step: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if m := stepNonce.FindSubmatch(body); m != nil {
+			values.Set("step", string(m[1]))
+		} else {
+			noStep = fmt.Sprintf(" (posted without a step: the page, %d, had none)", resp.StatusCode)
 		}
 	}
 	req, err := http.NewRequest("POST", link, strings.NewReader(values.Encode()))
@@ -162,7 +170,7 @@ func postForm(t *testing.T, link, origin string, values url.Values, want int) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || resp.StatusCode != want || strings.Contains(string(body), "test-cookie-value") {
-		t.Fatal("unexpected form response", resp.StatusCode)
+		t.Fatalf("unexpected form response %d, want %d%s", resp.StatusCode, want, noStep)
 	}
 }
 
