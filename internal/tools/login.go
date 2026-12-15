@@ -137,11 +137,25 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 	case bridgev2.LoginStepTypeUserInput:
 		out["status"] = "needs_input"
 		var fields []map[string]any
+		hasOptions := false
 		for _, f := range step.UserInputParams.Fields {
-			fields = append(fields, map[string]any{"id": f.ID, "name": fmt.Sprint(f.Name), "type": string(f.Type), "description": fmt.Sprint(f.Description)})
+			field := map[string]any{"id": f.ID, "name": fmt.Sprint(f.Name), "type": string(f.Type), "description": fmt.Sprint(f.Description)}
+			if len(f.Options) > 0 {
+				// A select field accepts only these exact values.
+				var opts []map[string]string
+				for _, o := range f.Options {
+					opts = append(opts, map[string]string{"value": o.Value, "label": fmt.Sprint(o.Label)})
+				}
+				field["options"] = opts
+				hasOptions = true
+			}
+			fields = append(fields, field)
 		}
 		out["fields"] = fields
 		out["next"] = "ask the user for these values, then call account_login_submit with values keyed by field id"
+		if hasOptions {
+			out["next"] = "ask the user for these values (for a field with options, let them pick one and submit its value exactly), then call account_login_submit with values keyed by field id"
+		}
 	case bridgev2.LoginStepTypeDisplayAndWait:
 		out["status"] = "waiting_for_user"
 		p := step.DisplayAndWaitParams

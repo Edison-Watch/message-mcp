@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -118,10 +120,11 @@ func TestBodyField(t *testing.T) {
 }
 
 // testBrowser finds a browser for the real-browser tests. MESSAGE_MCP_TEST_BROWSER
-// names one explicitly; MESSAGE_MCP_BROWSER=off skips them.
+// names one explicitly; MESSAGE_MCP_BROWSER=off (or none, or 0) skips them.
 func testBrowser(t *testing.T) string {
-	if os.Getenv(EnvBrowser) == "off" {
-		t.Skip(EnvBrowser + "=off")
+	switch os.Getenv(EnvBrowser) {
+	case "off", "none", "0":
+		t.Skip(EnvBrowser + " disables browser sign-in")
 	}
 	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
 		return p
@@ -194,14 +197,20 @@ func TestCaptureTimesOut(t *testing.T) {
 	browser := testBrowser(t)
 	srv := fakeSite()
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
+	// Startup gets a generous budget; the deadline under test starts once the
+	// browser is up, so a slow machine cannot fail Start itself.
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	startup := time.AfterFunc(60*time.Second, func() { cancel(errors.New("browser startup took over 60s")) })
 	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
 		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	startup.Stop()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Result(); !errors.Is(err, context.DeadlineExceeded) {
+	// Ending ctx is what a sign-in deadline does; Result must then report it.
+	time.AfterFunc(2*time.Second, func() { cancel(nil) })
+	if _, err := s.Result(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -318,8 +327,161 @@ func TestCloseAllRemovesProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// CloseAll marks the process as shutting down; let later tests start.
+	t.Cleanup(func() { live.Lock(); live.closed = false; live.Unlock() })
 	CloseAll(10 * time.Second)
 	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
 		t.Fatalf("profile %s still exists after CloseAll (stat err %v)", s.dir, err)
+	}
+	// A window launched during shutdown must not start and be left behind.
+	if s2, err := Start(context.Background(), browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true}); err == nil {
+		s2.cancel()
+		t.Fatal("Start succeeded after CloseAll")
+	}
+}
+
+// The browser is driven over pipes: it opens no DevTools port that another
+// local user could attach to (it writes DevToolsActivePort only for a port).
+func TestNoDebuggingListener(t *testing.T) {
+	if !usePipe {
+		t.Skip("Windows uses a localhost port")
+	}
+	browser := testBrowser(t)
+	srv := fakeSite()
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
+		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Product string `json:"product"`
+	}
+	if err := s.cdp.call(ctx, "", "Browser.getVersion", nil, &v); err != nil || v.Product == "" {
+		t.Fatalf("browser not controllable over the pipe: %v %q", err, v.Product)
+	}
+	if _, err := os.Stat(filepath.Join(s.dir, "DevToolsActivePort")); !os.IsNotExist(err) {
+		t.Fatalf("DevToolsActivePort exists: the browser opened a debugging port (stat err %v)", err)
+	}
+	cancel()
+	_, _ = s.Result()
+}
+
+func TestIsSnap(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Snap is Linux-only")
+	}
+	dir := t.TempDir()
+	launcher := filepath.Join(dir, "chromium-browser")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(dir, "chrome")
+	if err := os.WriteFile(plain, []byte("\x7fELF not a script"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !isSnap(launcher) || isSnap(plain) {
+		t.Fatalf("isSnap(launcher)=%v isSnap(plain)=%v", isSnap(launcher), isSnap(plain))
+	}
+	snapRun := filepath.Join(dir, "chromium")
+	if err := os.WriteFile(snapRun, []byte("#!/bin/sh\nexec snap run chromium \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !isSnap(snapRun) {
+		t.Fatal("isSnap missed a launcher that uses snap run")
+	}
+	t.Setenv(EnvBrowser, launcher)
+	if p, warn := fromEnv(launcher); p != "" || warn == "" {
+		t.Fatalf("fromEnv(snap) = %q, %q; want browser sign-in off with a warning", p, warn)
+	}
+}
+
+// A browser that exits before answering must make Start fail quickly, not
+// wait for the sign-in deadline.
+func TestStartFailsWhenBrowserExitsEarly(t *testing.T) {
+	if !usePipe {
+		t.Skip("pipe transport only")
+	}
+	fake := filepath.Join(t.TempDir(), "fake-browser")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	s, err := Start(ctx, fake, &bridgev2.LoginCookiesParams{URL: "https://example.com/"})
+	if err == nil {
+		s.cancel()
+		t.Fatal("Start succeeded with a browser that exited")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Start took %v to notice the browser exited", d)
+	}
+}
+
+func TestBodyFieldKeepsLargeNumbers(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"id": 9007199254740993}`, "9007199254740993"},
+		{`{"id": 123456789}`, "123456789"},
+		{`{"id": "abc"}`, "abc"},
+		{`{"id": null}`, ""},
+		{`{"id": "a"}garbage`, ""},
+		{`{"id": "a"} {"id": "b"}`, ""},
+		{"{\"id\": \"a\"}\n", "a"},
+	} {
+		if got := bodyField(tc.body, "application/json", "id"); got != tc.want {
+			t.Errorf("bodyField(%s) = %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
+// A browser that stops reading fills the command pipe: send must end with
+// its context, not block forever.
+func TestPipeSendHonoursContext(t *testing.T) {
+	if !usePipe {
+		t.Skip("pipe transport only")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	p := newPipeTransport(w, r) // nobody reads r
+	big := make([]byte, 1<<20)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := p.send(ctx, big); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("send took %v", d)
+	}
+}
+
+func TestPipeRecvLimit(t *testing.T) {
+	if !usePipe {
+		t.Skip("pipe transport only")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPipeTransport(w, r)
+	go func() {
+		chunk := make([]byte, 1<<20)
+		for i := range chunk {
+			chunk[i] = 'a'
+		}
+		for range 70 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	if _, err := p.recv(); err == nil {
+		t.Fatal("recv accepted a message over the limit")
 	}
 }

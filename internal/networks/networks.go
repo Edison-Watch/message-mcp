@@ -4,7 +4,9 @@ package networks
 import (
 	"os"
 	"regexp"
+	"strings"
 
+	line "github.com/beeper/line/pkg/connector"
 	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
@@ -27,13 +29,14 @@ type Def struct {
 	// Note is shown in tool descriptions, e.g. how login works.
 	Note string
 	// BrowserFlow is the default flow when message-mcp can open a browser on
-	// the user's machine: the user signs in on the network's own site and the
-	// session is read from that window (see internal/browserlogin).
+	// the user's machine: a cookies step whose values are read from a window
+	// on the network's own sign-in page. Networks without it keep the pasted
+	// cookie form for cookie steps.
 	BrowserFlow string
 	// BrowserExtractJS, if set, replaces the connector's ExtractJS in the
 	// sign-in window.
 	BrowserExtractJS string
-	// PasswordFlow is the default otherwise (remote mode, no browser found).
+	// PasswordFlow is the default flow otherwise (remote mode, no browser).
 	PasswordFlow string
 	// PasswordNote replaces Note when PasswordFlow is the default.
 	PasswordNote string
@@ -70,6 +73,9 @@ var registry = []Def{
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
 		BrowserFlow: "cookies", Note: "a browser window opens on x.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with X username, email or phone and password (entered in a one-use login form), then any code X sends"},
+	{ID: "line", Name: "LINE", New: func() bridgev2.NetworkConnector { return &line.LineConnector{} },
+		PatchExample: lineQRLogin,
+		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }
 
 // All returns the networks available in this build, in display order.
@@ -111,6 +117,13 @@ func telegramCredentials(example string) string {
 		example = reAPIHash.ReplaceAllString(example, "api_hash: "+v)
 	}
 	return example
+}
+
+// lineQRLogin turns on the LINE QR flow. The bridge hides it by default
+// because Beeper's clients prefer email login; for an agent, scanning a QR
+// code avoids typing the LINE password at all.
+func lineQRLogin(example string) string {
+	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
 }
 
 // slackExtractJS replaces mautrix-slack's ExtractSlackTokenJS, which returns

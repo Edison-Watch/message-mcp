@@ -26,24 +26,24 @@ func (f flowsConnector) CreateLogin(context.Context, *bridgev2.User, string) (br
 }
 
 func netWithFlows(ids ...string) *Net {
-	return &Net{ID: "slack", Name: "Slack", Note: "browser note", BrowserFlow: "token", PasswordFlow: "email",
-		PasswordNote: "email note", Advanced: []string{"app"},
-		Bridge: &bridgev2.Bridge{Network: flowsConnector{ids: ids}}}
+	return &Net{ID: "linkedin", Name: "LinkedIn", Note: "browser note", BrowserFlow: "cookies", PasswordFlow: "password",
+		PasswordNote: "password note",
+		Bridge:       &bridgev2.Bridge{Network: flowsConnector{ids: ids}}}
 }
 
 func TestDefaultFlow(t *testing.T) {
-	n := netWithFlows("email", "token", "app")
+	n := netWithFlows("password", "cookies")
 	local := &Tools{browser: "/usr/bin/chrome"}
-	if f := local.defaultFlow(n); f != "token" || local.loginNote(n) != "browser note" {
+	if f := local.defaultFlow(n); f != "cookies" || local.loginNote(n) != "browser note" {
 		t.Fatalf("local with browser: %q %q", f, local.loginNote(n))
 	}
 	noBrowser := &Tools{}
-	if f := noBrowser.defaultFlow(n); f != "email" || noBrowser.loginNote(n) != "email note" {
+	if f := noBrowser.defaultFlow(n); f != "password" || noBrowser.loginNote(n) != "password note" {
 		t.Fatalf("no browser: %q %q", f, noBrowser.loginNote(n))
 	}
 	remote := &Tools{browser: "/usr/bin/chrome"}
 	remote.SetRemote(nil)
-	if f := remote.defaultFlow(n); f != "email" {
+	if f := remote.defaultFlow(n); f != "password" {
 		t.Fatalf("remote mode must not use the browser flow: %q", f)
 	}
 	plain := &Net{Bridge: &bridgev2.Bridge{Network: flowsConnector{ids: []string{"qr", "phone"}}}}
@@ -52,13 +52,18 @@ func TestDefaultFlow(t *testing.T) {
 	}
 }
 
+// Flows that need developer credentials (Messenger's raw-cookie flow, Slack's
+// bot token) are not advertised, but still work when named.
 func TestAdvancedFlowsHidden(t *testing.T) {
-	for _, f := range advertisedFlows(netWithFlows("email", "token", "app")) {
-		if f.ID == "app" {
-			t.Fatal("developer-token flow advertised")
-		}
+	n := netWithFlows("facebook", "messenger-lite", "messenger")
+	n.Advanced = []string{"messenger"}
+	got := advertisedFlows(n)
+	if len(got) != 2 {
+		t.Fatalf("got %d flows: %v", len(got), got)
 	}
-	if got := len(advertisedFlows(netWithFlows("email", "token", "app"))); got != 2 {
-		t.Fatalf("got %d flows", got)
+	for _, f := range got {
+		if f.ID == "messenger" {
+			t.Fatal("developer-credential flow advertised")
+		}
 	}
 }

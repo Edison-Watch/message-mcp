@@ -4,14 +4,14 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X | 86 MB | 27 MB |
-| **lite** | `goolm notelegram` | the same without Telegram | 52 MB | 19 MB |
+| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X, LINE | 99 MB | 31 MB |
+| **lite** | `goolm notelegram` | the same without Telegram | 63 MB | 22 MB |
 | + Signal | add `signal` | adds Signal | +39 MB | |
 | + Slack | add `slack` | adds Slack (not yet working, see [Slack](#slack)) | about +2 MB | |
 
 Telegram is 35% of the full binary: its whole API schema is generated Go code.
 
-## Default build (7 networks, no Signal or Slack)
+## Default build (8 networks, no Signal or Slack)
 
 Needs Go (the toolchain line in go.mod fetches Go 1.27.2 automatically) and a C compiler (SQLite).
 
@@ -54,7 +54,7 @@ Then build with the `signal` tag, pointing the linker at the library:
 CGO_ENABLED=1 CGO_LDFLAGS="-L/path/to/libsignal/target/release" go build -tags "goolm signal" -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
 
-Sizes today: 86 MB full, 52 MB lite, 125 MB full with Signal.
+Sizes today: 96 MB full, 62 MB lite, about 135 MB full with Signal (Signal size estimated, not measured since LINE was added).
 
 ## Telegram API credentials
 

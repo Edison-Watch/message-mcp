@@ -150,7 +150,9 @@ func postForm(t *testing.T, link, origin string, values url.Values, want int) {
 }
 
 func TestWebviewRequired(t *testing.T) {
-	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "twitter"},
+	// X signs in through a browser window; with none available (here: no
+	// browser), a step only a browser can finish must say so, not open a form.
+	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "twitter", BrowserFlow: "cookies"},
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{JSRequired: true}}}
 	d := formStatus(t, ls)
 	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.form != nil || !strings.Contains(d["next"].(string), "browser") {

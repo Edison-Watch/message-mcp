@@ -86,12 +86,14 @@ func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *se
 	conn := def.New()
 	cfg, err := LoadConfig(def, conn)
 	if err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	mc := mcpbridge.New(mcpbridge.NewStore(db.RawDB, box), def.Server,
 		filepath.Join(dataDir, "media", def.ID), nlog.With().Str("component", "mcpbridge").Logger())
 	br := bridgev2.NewBridge(networkid.BridgeID(def.ID), db, nlog, &cfg.Bridge, mc, conn, commands.NewProcessor)
 	if err = br.Start(ctx); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, BrowserFlow: def.BrowserFlow, BrowserExtractJS: def.BrowserExtractJS,

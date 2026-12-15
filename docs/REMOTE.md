@@ -1,10 +1,11 @@
-# Remote MCP (hosted, single owner)
+# Remote MCP (hosted, multi-user)
 
 The same binary serves MCP over **Streamable HTTP** with `--http`, so it can run always-on in the
 cloud. The stdio server (the default, no `--http`) is unchanged and needs none of this.
 
 Two auth modes, chosen with `MESSAGE_MCP_AUTH_MODE`. Both verify a signed JWT against the issuer's
-public keys and admit only the owner's subject.
+public keys. Every valid token gets in, unless you set an allowlist or the server reaches its user
+limit (see Users below).
 
 | Mode | For | How the caller gets a token |
 |---|---|---|
@@ -15,25 +16,44 @@ public keys and admit only the owner's subject.
                        ┌──────────── edison-jwt (default) ────────────┐
  agent ──▶ SealGate ──▶│ /mcp  Bearer RS256 JWT                       │
            (signed in) │   iss = https://demo-dashboard.sealgate.ai   │
-                       │   aud = message-mcp     sub = owner          │
+                       │   aud = message-mcp     sub = a user         │
                        │   verified via SealGate's /.well-known/jwks  │
                        └──────────────────────────────────────────────┘
  every mode:  /login/<one-time token>  cookie / password forms for linking accounts
               /healthz
 ```
 
-**Single owner:** the server refuses to start without `MESSAGE_MCP_ALLOWED_SUBJECTS`. Every SealGate
-user (or anyone your OAuth provider signs in) can present a valid token; only listed subjects get
-your accounts. Others get 403, and their subject is logged
-(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`), which is how you find your own:
-call the server once through SealGate, copy the subject from the log, set it, redeploy.
+**Users:** every caller with a valid token gets their own accounts, within the allowlist and the
+user limit below. In `edison-jwt` mode that is
+every signed-in SealGate user; in `oauth` mode, everyone your provider signs in. The server keeps
+each user's linked accounts, messages, media, policy limits and audit log in their own directory,
+`<data-dir>/users/<hash of subject>/`, and gives them their own MCP server. One user cannot see or
+use another user's accounts. A user's networks start on their first call and keep running until
+the process stops, so they keep receiving messages. After a restart, the server reopens every
+user who has a directory. With an allowlist, it reopens only the listed users.
+
+`MESSAGE_MCP_MAX_USERS` (default 100) limits how many users can have a directory. A new user past
+the limit gets 503. Each active user keeps a connection to each linked network open, and all users
+share one outbound IP, which networks can count against ban limits (see the ban-risk chart in the
+README).
+
+To limit the server to some users, set `MESSAGE_MCP_ALLOWED_SUBJECTS` to their subjects (user IDs).
+Others then get 403, and their subject is logged
+(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`).
+
+**Upgrading from a single-owner server:** at startup the server moves any data in the root of the
+data directory into the directory of the **first** subject in `MESSAGE_MCP_ALLOWED_SUBJECTS`, the
+former owner. If that data exists and the variable is empty, the server refuses to start. Deploy
+once with the variable unchanged, then remove it to open the server to everyone. The log and
+`data.key` stay in the root.
 
 ## Environment
 
 | Variable | Mode | Default / example |
 |---|---|---|
 | `MESSAGE_MCP_PUBLIC_URL` | all, required | `https://messages.example.com` |
-| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, required | owner's `sub`, comma-separated if several |
+| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, optional | unset: every valid token; else allowed `sub` values, comma-separated |
+| `MESSAGE_MCP_MAX_USERS` | all | `100`; `0` for no limit |
 | `MESSAGE_MCP_DATA_KEY` | all, required on servers | `openssl rand -base64 32`, as a secret |
 | `MESSAGE_MCP_AUTH_MODE` | all | `edison-jwt` |
 | `EDISON_JWT_ISSUER` | edison-jwt | `https://demo-dashboard.sealgate.ai` |
@@ -78,7 +98,7 @@ In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
    to leave out Telegram).
-2. Attach a **volume** at `/data` (sessions, messages, audit log live there).
+2. Attach a **volume** at `/data` (every user's sessions, messages and audit log live there).
 3. Set the variables above (`MESSAGE_MCP_DATA_KEY` as a secret).
 4. Generate a domain; set `MESSAGE_MCP_PUBLIC_URL` to it.
 5. Enable **static outbound IPs** (Pro plan) so networks see one stable IP.
@@ -98,4 +118,4 @@ Each client opens your provider's login page once, then calls the tools with the
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
 - Password, code and explicitly named cookie logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
-- The server cannot open a browser on the user's machine, so Messenger, Instagram, LinkedIn and X default to their password or email-code flows instead of browser sign-in. Steps that only a browser can complete (for example a CAPTCHA) report `unsupported_step`; use local mode for those accounts.
+- The server cannot open a browser on the user's machine, so Messenger, Instagram, LinkedIn and X default to their password or email-code flows here instead of browser sign-in.

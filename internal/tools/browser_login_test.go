@@ -15,8 +15,9 @@ import (
 
 // testBrowser: see the browserlogin package's tests.
 func testBrowser(t *testing.T) string {
-	if os.Getenv(browserlogin.EnvBrowser) == "off" {
-		t.Skip(browserlogin.EnvBrowser + "=off")
+	switch os.Getenv(browserlogin.EnvBrowser) {
+	case "off", "none", "0":
+		t.Skip(browserlogin.EnvBrowser + " disables browser sign-in")
 	}
 	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
 		return p
@@ -39,7 +40,7 @@ func TestCookieStepUsesBrowser(t *testing.T) {
 	defer srv.Close()
 	got := make(chan map[string]string, 1)
 	ls := &loginSession{
-		ctx: t.Context(), net: &Net{ID: "slack", Name: "Slack"}, browser: browser,
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: browser,
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
 			URL: srv.URL, Hidden: true, // no display in CI
 			Fields: []bridgev2.LoginCookieField{{ID: "session", Required: true,
@@ -76,7 +77,7 @@ func TestCookieStepUsesBrowser(t *testing.T) {
 // When the browser cannot start, the manual form is the fallback and says why.
 func TestBrowserFailureFallsBackToForm(t *testing.T) {
 	ls := &loginSession{
-		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn"}, browser: "/nonexistent/browser",
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: "/nonexistent/browser",
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
 			URL: "https://www.linkedin.com", Fields: []bridgev2.LoginCookieField{{ID: "li_at", Required: true}},
 		}},
@@ -109,5 +110,34 @@ func TestFormCanSatisfy(t *testing.T) {
 		bridgev2.LoginCookieFieldSource{Type: bridgev2.LoginCookieTypeCookie, Name: "d"})
 	if !formCanSatisfy(special) {
 		t.Fatal("a cookie source can be typed")
+	}
+}
+
+// Only networks with a BrowserFlow use the browser: others keep the
+// pasted-cookie form even when a browser is available.
+func TestNetworkWithoutBrowserFlowKeepsForm(t *testing.T) {
+	ls := &loginSession{
+		ctx: t.Context(), net: &Net{ID: "instagram", Name: "Instagram"}, browser: "/nonexistent/browser",
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
+			URL: "https://www.instagram.com", Fields: []bridgev2.LoginCookieField{{ID: "sessionid", Required: true}},
+		}},
+		proc: cookieTestLogin{submit: func(map[string]string) (*bridgev2.LoginStep, error) { return nil, nil }},
+	}
+	if d := formStatus(t, ls); d["login_url"] == nil || d["note"] != nil || ls.capture != nil {
+		t.Fatalf("expected the plain form and no browser: %v", d)
+	}
+}
+
+// A cookies step without parameters must not reach the browser path, which
+// reads them, and must not crash the login.
+func TestCookiesStepWithoutParamsSkipsBrowser(t *testing.T) {
+	ls := &loginSession{
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: "/nonexistent/browser",
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies},
+		proc: cookieTestLogin{submit: func(map[string]string) (*bridgev2.LoginStep, error) { return nil, nil }},
+	}
+	_, _ = ls.result("")
+	if ls.capture != nil {
+		t.Fatal("browser capture started without parameters")
 	}
 }

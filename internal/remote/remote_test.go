@@ -40,10 +40,20 @@ func newFixtureMode(t *testing.T, mode string) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{key: key}
-	s := server.NewMCPServer("test", "0", server.WithToolCapabilities(false))
-	s.AddTool(mcp.NewTool("whoami"), func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return mcp.NewToolResultText("you are " + Subject(ctx)), nil
-	})
+	// Each subject gets its own server, which answers whoami with the subject
+	// it was built for (not the request's), proving the routing.
+	servers := map[string]*server.MCPServer{}
+	mcpFor := func(_ context.Context, sub string) (*server.MCPServer, error) {
+		if s := servers[sub]; s != nil {
+			return s, nil
+		}
+		s := server.NewMCPServer("test", "0", server.WithToolCapabilities(false))
+		s.AddTool(mcp.NewTool("whoami"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return mcp.NewToolResultText("you are " + sub), nil
+		})
+		servers[sub] = s
+		return s, nil
+	}
 	var h http.Handler
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
 	t.Cleanup(f.srv.Close)
@@ -53,7 +63,7 @@ func newFixtureMode(t *testing.T, mode string) *fixture {
 		f.cfg.Issuer, f.cfg.Audience = defaultEdisonIssuer, defaultEdisonAudience
 	}
 	f.auth = NewAuthenticatorWithKeyfunc(f.cfg, func(*jwt.Token) (any, error) { return &key.PublicKey, nil })
-	h = Handler(s, f.auth, NewForms(f.cfg.PublicURL))
+	h = Handler(mcpFor, f.auth, NewForms(f.cfg.PublicURL))
 	return f
 }
 
@@ -146,10 +156,10 @@ func TestBadTokensRejected(t *testing.T) {
 	}
 }
 
-func TestOwnerCanUseMCPOverStreamableHTTP(t *testing.T) {
-	f := newFixture(t)
+func (f *fixture) whoami(t *testing.T, sub string) string {
+	t.Helper()
 	c, err := client.NewStreamableHttpClient(f.srv.URL+"/mcp",
-		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer " + f.token(t, nil)}))
+		transport.WithHTTPHeaders(map[string]string{"Authorization": "Bearer " + f.token(t, func(c *jwt.RegisteredClaims) { c.Subject = sub })}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +177,27 @@ func TestOwnerCanUseMCPOverStreamableHTTP(t *testing.T) {
 	req := mcp.CallToolRequest{}
 	req.Params.Name = "whoami"
 	res, err := c.CallTool(ctx, req)
-	if err != nil || res.Content[0].(mcp.TextContent).Text != "you are "+owner {
-		t.Fatalf("whoami: %v %v", res, err)
+	if err != nil {
+		t.Fatalf("whoami: %v", err)
+	}
+	return res.Content[0].(mcp.TextContent).Text
+}
+
+func TestOwnerCanUseMCPOverStreamableHTTP(t *testing.T) {
+	f := newFixture(t)
+	if got := f.whoami(t, owner); got != "you are "+owner {
+		t.Fatalf("whoami: %q", got)
+	}
+}
+
+func TestEachSubjectReachesItsOwnServer(t *testing.T) {
+	f := newFixture(t)
+	f.cfg.Subjects = append(f.cfg.Subjects, "user_second")
+	f.auth.cfg.Subjects = f.cfg.Subjects
+	for _, sub := range []string{owner, "user_second", owner} {
+		if got := f.whoami(t, sub); got != "you are "+sub {
+			t.Fatalf("%s reached %q", sub, got)
+		}
 	}
 }
 
@@ -189,13 +218,13 @@ func TestFormsAreMountedOnlyWhileOpen(t *testing.T) {
 	}
 }
 
-func TestConfigRequiresOwnerAllowlist(t *testing.T) {
+func TestConfigAllowlistIsOptional(t *testing.T) {
 	t.Setenv("MESSAGE_MCP_AUTH_MODE", "oauth")
 	t.Setenv("MESSAGE_MCP_PUBLIC_URL", "https://mm.example.com")
 	t.Setenv("MESSAGE_MCP_OAUTH_ISSUER", "https://issuer.example/")
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "")
-	if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "ALLOWED_SUBJECTS") {
-		t.Fatalf("started without an allowlist: %v", err)
+	if c, err := ConfigFromEnv(); err != nil || len(c.Subjects) != 0 {
+		t.Fatalf("without an allowlist: %+v %v", c, err)
 	}
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "a, b")
 	t.Setenv("MESSAGE_MCP_PUBLIC_URL", "http://mm.example.com")
@@ -206,6 +235,20 @@ func TestConfigRequiresOwnerAllowlist(t *testing.T) {
 	c, err := ConfigFromEnv()
 	if err != nil || c.Audience != "https://mm.example.com/mcp" || len(c.Subjects) != 2 {
 		t.Fatalf("config: %+v %v", c, err)
+	}
+}
+
+func TestWithoutAllowlistEveryValidTokenGetsIn(t *testing.T) {
+	f := newFixture(t)
+	f.auth.cfg.Subjects = nil
+	for _, sub := range []string{owner, "user_anyone"} {
+		if got := f.whoami(t, sub); got != "you are "+sub {
+			t.Fatalf("%s reached %q", sub, got)
+		}
+	}
+	// A bad token is still refused.
+	if resp := f.post(t, f.token(t, func(c *jwt.RegisteredClaims) { c.Issuer = "https://evil.example/" })); resp.StatusCode != 401 {
+		t.Fatalf("forged issuer: %d", resp.StatusCode)
 	}
 }
 
@@ -293,10 +336,9 @@ func TestEdisonJWTConfigDefaults(t *testing.T) {
 		t.Fatalf("audience override: %+v", c)
 	}
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "")
-	if _, err = ConfigFromEnv(); err == nil {
-		t.Fatal("edison-jwt started without an owner allowlist")
+	if _, err = ConfigFromEnv(); err != nil {
+		t.Fatalf("edison-jwt without an allowlist: %v", err)
 	}
-	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", owner)
 	t.Setenv("MESSAGE_MCP_AUTH_MODE", "open")
 	if _, err = ConfigFromEnv(); err == nil {
 		t.Fatal("accepted an unknown auth mode")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive one account login against a local message-mcp binary, for manual testing.
 
-Usage: scripts/login-smoke.py ./message-mcp slack [flow]
+Usage: scripts/login-smoke.py ./message-mcp linkedin [flow]
 
 It starts the binary over stdio with a throwaway data directory, calls
 account_login_start, then prints account_login_status every 3 seconds until
@@ -9,10 +9,13 @@ the login completes, fails or asks for typed input. Sign in in the browser
 window that opens. It gives up after 16 minutes (a sign-in window lives 15).
 The data directory is deleted at the end, and message-mcp deletes the
 browser profile it made when it exits, so the test leaves no session on
-disk, including after Ctrl-C.
+disk, including after Ctrl-C. message-mcp runs with its own TMPDIR inside
+the data directory, so even if it has to be killed before it cleans up, its
+sign-in profiles go with that directory, and no other run's are touched.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -26,8 +29,12 @@ def main() -> None:
     binary, network = sys.argv[1], sys.argv[2]
     flow = sys.argv[3] if len(sys.argv) > 3 else ""
     data_dir = tempfile.mkdtemp(prefix="message-mcp-smoke-")
+    tmp_dir = os.path.join(data_dir, "tmp")
+    os.mkdir(tmp_dir, 0o700)
     proc = subprocess.Popen(
         [binary, "-networks", network, "-data-dir", data_dir],
+        # TMPDIR on macOS and Linux; TMP and TEMP on Windows.
+        env={**os.environ, "TMPDIR": tmp_dir, "TMP": tmp_dir, "TEMP": tmp_dir},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
@@ -56,18 +63,20 @@ def main() -> None:
             return json.dumps(res["error"])
         return "\n".join(c.get("text", "") for c in res["result"].get("content", []))
 
-    rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "login-smoke", "version": "0"}})
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-
     args = {"network": network}
     if flow:
         args["flow"] = flow
     try:
+        rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "login-smoke", "version": "0"}})
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         out = tool("account_login_start", args)
         print("start:", out, flush=True)
         last = out
         deadline = time.monotonic() + 16 * 60
-        while '"needs_input"' not in out and time.monotonic() < deadline:
+        # Typed input (no browser window) shows as needs_input or, for the
+        # local login form, a login_url.
+        typed = lambda o: '"needs_input"' in o or '"login_url"' in o
+        while not typed(out) and time.monotonic() < deadline:
             time.sleep(3)
             out = tool("account_login_status", {})
             if out != last:
@@ -75,7 +84,7 @@ def main() -> None:
                 last = out
             if '"complete"' in out or '"failed"' in out or "no login in progress" in out:
                 break
-        if '"needs_input"' in out:
+        if typed(out):
             print("The login fell back to typed input (no browser window). Stopping here.", flush=True)
         print("accounts:", tool("accounts_list", {}), flush=True)
     except KeyboardInterrupt:
@@ -88,6 +97,8 @@ def main() -> None:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
+            # Any sign-in profile it left is in tmp_dir, deleted with data_dir.
         # Show why a login failed before the data directory (and its log) goes.
         try:
             with open(f"{data_dir}/message-mcp.log") as log:

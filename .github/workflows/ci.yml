@@ -9,6 +9,37 @@ permissions:
   contents: read
 
 jobs:
+  # darwin/windows builds are slow and only matter for the stdio binary.
+  # Skip them when every changed file is remote-mode only (HTTP server,
+  # Docker, SealGate catalog) or docs. tenant.go is shared with stdio.
+  # internal/remote is pure Go and still ends up in the native binaries,
+  # so the test job vets it for darwin and windows instead.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.diff.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          remote_only='^(internal/remote/|Dockerfile$|\.dockerignore$|sealgate/|docs/|test/e2e/|[^/]*\.md$|LICENSE$)'
+          if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD" 2>/dev/null); then
+            echo "Could not diff $BASE...$HEAD; building every platform"
+            echo native=true >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "$files"
+          if [ -n "$files" ] && ! grep -Evq "$remote_only" <<<"$files"; then
+            echo "Remote-only/docs change: skipping darwin and windows builds"
+            echo native=false >> "$GITHUB_OUTPUT"
+          else
+            echo native=true >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -21,13 +52,19 @@ jobs:
         run: |
           CGO_ENABLED=1 go vet -tags goolm ./...
           CGO_ENABLED=1 go vet -tags "goolm notelegram" ./...
+      - name: Cross-OS vet of remote mode (native builds skip remote-only changes)
+        run: |
+          for os in darwin windows; do
+            CGO_ENABLED=0 GOOS=$os GOARCH=amd64 go vet -tags goolm ./internal/remote/...
+          done
       - name: Test (fake-network end-to-end suite, race detector)
         run: CGO_ENABLED=1 go test -race -tags goolm ./...
       - name: npm launcher syntax
         run: node --check npm/bin/message-mcp.js
 
   build:
-    needs: test
+    needs: [changes, test]
     uses: ./.github/workflows/build.yml
     with:
       version: 0.0.0-ci.${{ github.run_number }}
+      native: ${{ needs.changes.outputs.native == 'true' }}

@@ -52,13 +52,20 @@ type Session struct {
 var live = struct {
 	sync.Mutex
 	m map[*Session]struct{}
+	// closed is set by CloseAll; a session that registers afterwards stops
+	// itself, so a window still launching at exit is not left behind.
+	closed bool
+	// starting counts Start calls in progress, which CloseAll waits for.
+	starting sync.WaitGroup
 }{m: map[*Session]struct{}{}}
 
-// CloseAll stops every running sign-in window and waits up to timeout for
-// each to close its browser and delete its temporary profile, which holds
-// live session cookies. Call it before the process exits.
+// CloseAll stops every running sign-in window and waits up to timeout in
+// total for them to close their browsers and delete their temporary profiles,
+// which hold live session cookies. The bound is overall, not per window, so
+// exit never waits longer than timeout. Call it before the process exits.
 func CloseAll(timeout time.Duration) {
 	live.Lock()
+	live.closed = true
 	var all []*Session
 	for s := range live.m {
 		all = append(all, s)
@@ -67,6 +74,15 @@ func CloseAll(timeout time.Duration) {
 	deadline := time.After(timeout)
 	for _, s := range all {
 		s.cancel()
+	}
+	// A Start in progress registers after the snapshot, sees closed, cancels
+	// itself and cleans up before returning.
+	started := make(chan struct{})
+	go func() { live.starting.Wait(); close(started) }()
+	select {
+	case <-started:
+	case <-deadline:
+		return
 	}
 	for _, s := range all {
 		select {
@@ -98,12 +114,19 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	if p == nil || p.URL == "" {
 		return nil, errors.New("login step has no URL")
 	}
+	live.Lock()
+	if live.closed {
+		live.Unlock()
+		return nil, errors.New("shutting down")
+	}
+	live.starting.Add(1)
+	live.Unlock()
+	defer live.starting.Done()
 	dir, err := os.MkdirTemp("", profilePrefix)
 	if err != nil {
 		return nil, err
 	}
 	args := []string{
-		"--remote-debugging-port=0",
 		"--user-data-dir=" + dir,
 		"--no-first-run", "--no-default-browser-check", "--disable-sync",
 		"--password-store=basic", "--use-mock-keychain",
@@ -121,9 +144,29 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 		// Chromium refuses to start as root (containers) unless its sandbox is off.
 		args = append(args, "--no-sandbox")
 	}
+	if usePipe {
+		args = append(args, "--remote-debugging-pipe")
+	} else {
+		args = append(args, "--remote-debugging-port=0")
+	}
 	args = append(args, "about:blank")
 	cmd := exec.Command(browserPath, args...)
-	if err := cmd.Start(); err != nil {
+	var pipe transport
+	closeChild := func() {}
+	if usePipe {
+		if pipe, closeChild, err = attachPipes(cmd); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
+	}
+	err = cmd.Start()
+	// Drop our copies of the browser's pipe ends at once: if the browser
+	// exits, reads must see EOF and writes must fail instead of blocking.
+	closeChild()
+	if err != nil {
+		if pipe != nil {
+			pipe.close()
+		}
 		_ = os.RemoveAll(dir)
 		return nil, fmt.Errorf("could not open browser: %w", err)
 	}
@@ -137,11 +180,20 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	go func() { _ = cmd.Wait(); close(s.exited) }()
 	live.Lock()
 	live.m[s] = struct{}{}
+	if live.closed {
+		// CloseAll ran while the browser was launching.
+		cancel()
+	}
 	live.Unlock()
 
-	wsURL, err := s.devtoolsURL(ctx)
-	if err == nil {
-		s.cdp, err = dialCDP(ctx, wsURL, s.onEvent)
+	if pipe != nil {
+		s.cdp = newCDP(pipe, s.onEvent)
+	} else {
+		var wsURL string
+		wsURL, err = s.devtoolsURL(ctx)
+		if err == nil {
+			s.cdp, err = dialCDP(ctx, wsURL, s.onEvent)
+		}
 	}
 	if err == nil {
 		err = s.setup(ctx)
@@ -285,7 +337,9 @@ func (s *Session) watch(ctx context.Context, targetID, sessionID, kind string, w
 	err := s.cdp.call(ctx, sessionID, "Network.enable", map[string]any{"maxPostDataSize": 256 << 10}, nil)
 	if err == nil && (kind == "page" || kind == "iframe") {
 		err = s.cdp.call(ctx, sessionID, "Target.setAutoAttach",
-			map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}, nil)
+			// Paused until watch has enabled Network, so a new worker or
+			// frame cannot send a request before capture starts.
+			map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}, nil)
 	}
 	if err == nil && kind == "page" {
 		err = s.cdp.call(ctx, sessionID, "Page.enable", nil, nil)
@@ -328,7 +382,18 @@ func (s *Session) onEvent(method, sessionID string, raw json.RawMessage) {
 			TargetInfo         targetInfo `json:"targetInfo"`
 			WaitingForDebugger bool       `json:"waitingForDebugger"`
 		}
-		if json.Unmarshal(raw, &ev) != nil || sessionID == "" || !capturedTypes[ev.TargetInfo.Type] || ev.TargetInfo.Type == "page" {
+		if json.Unmarshal(raw, &ev) != nil || sessionID == "" {
+			return
+		}
+		if !capturedTypes[ev.TargetInfo.Type] || ev.TargetInfo.Type == "page" {
+			// Not watched, but it starts paused: let it run.
+			if ev.WaitingForDebugger {
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					_ = s.cdp.call(ctx, ev.SessionID, "Runtime.runIfWaitingForDebugger", nil, nil)
+				}()
+			}
 			return
 		}
 		ready := make(chan struct{})

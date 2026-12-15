@@ -89,14 +89,6 @@ func (t *Tools) defaultFlow(n *Net) string {
 	return ""
 }
 
-// loginNote says how the default flow works.
-func (t *Tools) loginNote(n *Net) string {
-	if t.defaultFlow(n) == n.PasswordFlow && n.PasswordNote != "" {
-		return n.PasswordNote
-	}
-	return n.Note
-}
-
 // advertisedFlows hides flows that need developer credentials (bot tokens).
 func advertisedFlows(n *Net) []bridgev2.LoginFlow {
 	var out []bridgev2.LoginFlow
@@ -106,6 +98,14 @@ func advertisedFlows(n *Net) []bridgev2.LoginFlow {
 		}
 	}
 	return out
+}
+
+// loginNote says how the default flow works.
+func (t *Tools) loginNote(n *Net) string {
+	if t.defaultFlow(n) == n.PasswordFlow && n.PasswordNote != "" {
+		return n.PasswordNote
+	}
+	return n.Note
 }
 
 func jsonResult(v any) (*mcp.CallToolResult, error) {
