@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,20 @@ func TestProviderPages(t *testing.T) {
 		}
 	}
 	for raw, want := range map[string]bool{
+		"https://static.xx.fbcdn.net/rsrc.php/v4/x.js": true,
+		"https://connect.facebook.net/sdk.js":          true,
+		"https://ssl.gstatic.com/accounts/ui/logo.png": true,
+		"http://static.xx.fbcdn.net/x.js":              false,
+		"https://fbcdn.net.evil.com/x.js":              false,
+		"http://169.254.169.254/latest/meta-data/":     false,
+		"http://localhost:8080/login/x":                false,
+	} {
+		u, _ := url.Parse(raw)
+		if providerResource(u) != want {
+			t.Errorf("providerResource(%s) = %v", raw, !want)
+		}
+	}
+	for raw, want := range map[string]bool{
 		"https://m.facebook.com/oauth2/redirect/?state=S&code=C":               false,
 		"https://www.facebook.com/oauth2/redirect?error=access_denied&state=S": true,
 		"https://m.facebook.com/oauth2/redirect/#error=access_denied":          true,
@@ -65,6 +80,13 @@ func TestVerifyWithGoogleInCloudBrowser(t *testing.T) {
 }
 
 func cloudBrowserRun(t *testing.T, how string) {
+	// A host off the allowlist, as the server's own network would be. The
+	// provider's pages try to load from it in every way a page can.
+	var internalHits, pixelHits atomic.Int32
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		internalHits.Add(1)
+	}))
+	t.Cleanup(internal.Close)
 	// The "provider": a form that returns to /oauth2/redirect/, which answers
 	// with the app link as Facebook does.
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,14 +106,24 @@ func cloudBrowserRun(t *testing.T, how string) {
 			_, _ = io.WriteString(w, `<script>window.location.href = "`+strings.ReplaceAll(strings.ReplaceAll(link, "/", `\/`), "&", `\u0026`)+`";</script>`)
 			return
 		}
+		if r.URL.Path == "/pixel" {
+			pixelHits.Add(1)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, `<!doctype html><form action="/oauth2/redirect/"><input name="code" style="width:100%;height:400px;font-size:40px"><input type="hidden" name="state" value="S"></form>`)
+		// The form comes first, where the test clicks; the loads follow.
+		_, _ = io.WriteString(w, `<!doctype html><form action="/oauth2/redirect/"><input name="code" style="width:100%;height:400px;font-size:40px"><input type="hidden" name="state" value="S"></form>`+
+			`<img src="/pixel"><img src="`+internal.URL+`/img"><script src="`+internal.URL+`/js"></script>`+
+			`<link rel="stylesheet" href="`+internal.URL+`/css"><iframe src="`+internal.URL+`/frame"></iframe>`+
+			`<script>fetch("`+internal.URL+`/fetch", {mode: "no-cors"}).catch(() => {}); navigator.sendBeacon("`+internal.URL+`/beacon", "x");</script>`)
 	}))
 	t.Cleanup(provider.Close)
 	providerURL, _ := url.Parse(provider.URL)
 	local := func(u *url.URL) bool { return u.Host == providerURL.Host }
-	providerPageAllowed, providerWatched = local, local
-	t.Cleanup(func() { providerPageAllowed, providerWatched = googleSignInPage, isFacebookPage })
+	providerPageAllowed, providerResourceAllowed, providerWatched = local, local, local
+	t.Cleanup(func() {
+		providerPageAllowed, providerResourceAllowed, providerWatched = googleSignInPage, providerResource, isFacebookPage
+	})
 
 	step := googleStep()
 	step.CookiesParams.URL = provider.URL + "/start"
@@ -145,6 +177,12 @@ func cloudBrowserRun(t *testing.T, how string) {
 			t.Fatalf("input %+v: %d", in, resp.StatusCode)
 		}
 	}
+	if internalHits.Load() != 0 {
+		t.Fatalf("the browser reached a host off the allowlist %d times", internalHits.Load())
+	}
+	if pixelHits.Load() == 0 {
+		t.Fatal("an allowed image did not load")
+	}
 	send(browserInput{Type: "key", Key: "F12"}, http.StatusBadRequest)
 	send(browserInput{Type: "click", X: 0.5, Y: 0.2}, http.StatusNoContent)
 	send(browserInput{Type: "text", Text: "C0DE"}, http.StatusNoContent)
@@ -173,5 +211,8 @@ func cloudBrowserRun(t *testing.T, how string) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusGone {
 		t.Fatalf("frame after the end: %d", resp.StatusCode)
+	}
+	if internalHits.Load() != 0 {
+		t.Fatalf("the browser reached a host off the allowlist %d times", internalHits.Load())
 	}
 }

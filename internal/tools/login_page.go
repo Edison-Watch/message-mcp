@@ -466,12 +466,13 @@ func (ls *loginSession) startBrowser(ctx context.Context, step *bridgev2.LoginSt
 	ls.notice = ""
 	returned := make(chan string, 1)
 	b, err := startCloudBrowser(ctx, browserOptions{
-		start:    step.CookiesParams.URL,
-		allow:    providerPageAllowed,
-		catch:    providerError,
-		watch:    providerWatched,
-		link:     fbContinueLink,
-		onResult: func(result string) { returned <- result },
+		start:         step.CookiesParams.URL,
+		allow:         providerPageAllowed,
+		allowResource: providerResourceAllowed,
+		catch:         providerError,
+		watch:         providerWatched,
+		link:          fbContinueLink,
+		onResult:      func(result string) { returned <- result },
 	})
 	if err != nil {
 		return err
@@ -511,9 +512,10 @@ func (ls *loginSession) browserReturned(b *cloudBrowser, step *bridgev2.LoginSte
 // The cloud browser may open Google sign-in pages and stops at Facebook's
 // return address. Variables so tests can use a local server.
 var (
-	providerPageAllowed = googleSignInPage
-	providerError       = metaOAuthError
-	providerWatched     = isFacebookPage
+	providerPageAllowed     = googleSignInPage
+	providerResourceAllowed = providerResource
+	providerError           = metaOAuthError
+	providerWatched         = isFacebookPage
 )
 
 // stopBrowser ends the cloud browser, if one runs. Caller holds ls.mu.

@@ -70,9 +70,12 @@ var cloudBrowserAvailable = func() bool { return chromePath() != "" }
 
 type browserOptions struct {
 	start string
-	// allow says which pages the browser may open. Everything else is blocked,
-	// so the browser cannot be steered to the server's own network.
-	allow func(*url.URL) bool
+	// allow says which pages the browser may open, and allowResource what
+	// else they may load (scripts, images, XHR...; nil: the same as allow).
+	// Every request is checked before it leaves, and everything else is
+	// blocked, so the browser cannot be steered to the server's own network.
+	allow         func(*url.URL) bool
+	allowResource func(*url.URL) bool
 	// catch says which page address is itself the result (the provider's
 	// error return). That request is stopped and onResult gets the address.
 	catch func(*url.URL) bool
@@ -116,6 +119,12 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 		cancel()
 		return nil, err
 	}
+	allowed := func(kind network.ResourceType, u *url.URL) bool {
+		if kind == network.ResourceTypeDocument || opts.allowResource == nil {
+			return opts.allow(u)
+		}
+		return opts.allowResource(u)
+	}
 	var once sync.Once
 	report := func(result string) { once.Do(func() { go opts.onResult(result) }) }
 	// find reports the app link in text, if it is there and complete.
@@ -143,7 +152,7 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 			case perr == nil && opts.catch(u):
 				_, _ = chromedp.Call(ctx, fetch.FailRequest, fetch.FailRequestParams{RequestID: ev.RequestID, ErrorReason: network.ErrorReasonAborted})
 				report(u.String())
-			case perr == nil && opts.allow(u):
+			case perr == nil && allowed(ev.ResourceType, u):
 				_, _ = chromedp.Call(ctx, fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: ev.RequestID})
 			default:
 				_, _ = chromedp.Call(ctx, fetch.FailRequest, fetch.FailRequestParams{RequestID: ev.RequestID, ErrorReason: network.ErrorReasonBlockedByClient})
@@ -301,7 +310,8 @@ func (b *cloudBrowser) setup() error {
 		return err
 	}
 	if _, err := chromedp.Call(b.ctx, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
-		{URLPattern: "*", ResourceType: network.ResourceTypeDocument, RequestStage: fetch.RequestStageRequest},
+		// Every request, of every kind, waits for the allowlist before it leaves.
+		{URLPattern: "*", RequestStage: fetch.RequestStageRequest},
 		{URLPattern: "*", ResourceType: network.ResourceTypeDocument, RequestStage: fetch.RequestStageResponse},
 		{URLPattern: "*", ResourceType: network.ResourceTypeXHR, RequestStage: fetch.RequestStageResponse},
 		{URLPattern: "*", ResourceType: network.ResourceTypeFetch, RequestStage: fetch.RequestStageResponse},
@@ -523,6 +533,21 @@ func googleSignInPage(u *url.URL) bool {
 		}
 	}
 	return googleCountryHost.MatchString(host)
+}
+
+// providerResource says what a sign-in page may load besides other sign-in
+// pages: Facebook's pages take their scripts and images from its CDNs.
+func providerResource(u *url.URL) bool {
+	if googleSignInPage(u) {
+		return true
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, d := range []string{"fbcdn.net", "facebook.net"} {
+		if u.Scheme == "https" && (host == d || strings.HasSuffix(host, "."+d)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isFacebookPage(u *url.URL) bool {
