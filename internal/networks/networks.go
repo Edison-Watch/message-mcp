@@ -67,8 +67,10 @@ var registry = []Def{
 		PasswordFlow: "email", PasswordNote: "login with the Slack email address, then the 6-character code Slack emails, then pick the workspace",
 		BrowserExtractJS: slackExtractJS, Advanced: []string{"app"}},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
-		BrowserFlow: "cookies", Note: "a browser window opens on x.com; the user signs in there as usual",
-		PasswordFlow: "password", PasswordNote: "login with X username, email or phone and password (entered in a one-use login form), then any code X sends"},
+		// No PasswordFlow: after the password, X runs hidden steps that need a
+		// real browser, so without one the cookies flow (pasted) is the only
+		// one that can finish.
+		BrowserFlow: "cookies", Note: "a browser window opens on x.com and the user signs in there as usual; without a browser (or in remote mode), the user pastes the ct0 and auth_token cookies from x.com into a one-use login form"},
 	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
 		PatchExample: lineQRLogin,
 		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
@@ -127,13 +129,14 @@ func lineQRLogin(example string) string {
 // workspaces under one Google account gets all of them signed in, so the
 // first may not be the one they opened. This picks the workspace in the
 // app.slack.com/client/<team> URL, then Slack's last active one, then the
-// only one, and only after 20 seconds without a match falls back to the
+// only one, and only after 20 seconds (by the clock, since a background tab
+// throttles timers) without a match falls back to the
 // first, as the upstream script does. Like it, it clicks "use Slack in your
 // browser" on the "open the desktop app" page.
 const slackExtractJS = `
 new Promise(resolve => {
 	let clicked = false
-	let tries = 0
+	const start = Date.now()
 	const timer = setInterval(() => {
 		if (/\.slack\.com$/.test(location.host) && !clicked) {
 			const link = document.querySelector(".p-ssb_redirect__body .c-link")
@@ -152,7 +155,7 @@ new Promise(resolve => {
 		let team = (m && teams[m[1]]) || (cfg.lastActiveTeamId && teams[cfg.lastActiveTeamId])
 		if (!ok(team)) {
 			const all = Object.values(teams).filter(ok)
-			if (all.length === 1 || (all.length > 0 && ++tries >= 20)) team = all[0]
+			if (all.length === 1 || (all.length > 0 && Date.now() - start >= 20000)) team = all[0]
 		}
 		if (!ok(team)) return
 		clearInterval(timer)

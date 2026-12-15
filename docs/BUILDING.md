@@ -7,7 +7,7 @@
 | **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X, LINE | 89 MB | 29 MB |
 | **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 50 MB | 18 MB |
 | + Signal | add `signal` | adds Signal | +39 MB | |
-| + Slack | add `slack` | adds Slack (not yet working, see [Slack](#slack)) | about +2 MB | |
+| + Slack | add `slack` | adds Slack (not yet working, see [Slack](#slack)) | +2.6 MB | |
 
 Telegram is about 35% of the full binary: its whole API schema is generated Go code. LINE is most of the rest of the gap: a pure-Go port of its Letter Sealing encryption module. LINE makes video thumbnails with the `ffmpeg` command when it is installed; `third_party/ffmpeg-go` stands in for the upstream wrapper, which pulled in the AWS SDK.
 
