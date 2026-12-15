@@ -1,4 +1,5 @@
-// message-mcp: messaging accounts for AI agents, over stdio MCP.
+// message-mcp: messaging accounts for AI agents, over stdio MCP or, with
+// --http, as a hosted server where each allowed user has separate accounts.
 //
 // Runs one mautrix bridgev2 network connector per network, all in-process,
 // each with an MCP-backed MatrixConnector instead of a homeserver. stdout
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,13 +24,16 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog"
 
-	"github.com/Edison-Watch/message-mcp/internal/app"
 	"github.com/Edison-Watch/message-mcp/internal/networks"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 	"github.com/Edison-Watch/message-mcp/internal/remote"
 	"github.com/Edison-Watch/message-mcp/internal/secure"
 	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
+
+// defaultMaxUsers caps how many users can have accounts on a hosted server:
+// each one keeps up to one connection per network open.
+const defaultMaxUsers = 100
 
 // retention is how long messages and media are kept on disk.
 const retention = 30 * 24 * time.Hour
@@ -130,7 +135,6 @@ func run(dataDir, only, httpAddr string) error {
 	if box.KeySource == "file" {
 		log.Warn().Msg("No OS keychain available; the data key is stored in data.key in the data directory")
 	}
-	migrateLegacyDB(dataDir)
 
 	enabled := map[string]bool{}
 	for _, id := range strings.Split(only, ",") {
@@ -138,64 +142,58 @@ func run(dataDir, only, httpAddr string) error {
 			enabled[id] = true
 		}
 	}
+	opts := tenantOpts{box: box, gate: policy.DefaultConfig()}
+	for _, def := range networks.All() {
+		if len(enabled) == 0 || enabled[def.ID] {
+			opts.defs = append(opts.defs, def)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var nets []*tools.Net
-	for _, def := range networks.All() {
-		if len(enabled) > 0 && !enabled[def.ID] {
-			continue
-		}
-		n, err := app.StartNetwork(ctx, def, dataDir, box, log)
+	if httpAddr == "" {
+		// stdio: one local user, whose data is the data directory itself.
+		t, err := startTenant(ctx, dataDir, opts, log)
 		if err != nil {
-			log.Err(err).Str("network", def.ID).Msg("Network failed to start; continuing without it")
-			continue
+			return fmt.Errorf("%w (%s)", err, filepath.Join(dataDir, "message-mcp.log"))
 		}
-		defer n.Bridge.StopWithTimeout(5 * time.Second)
-		nets = append(nets, n)
-		log.Info().Str("network", def.ID).Msg("Network started")
+		defer t.stop()
+		log.Info().Str("data_dir", dataDir).Msg("Serving MCP over stdio")
+		return server.ServeStdio(t.server)
 	}
-	if len(nets) == 0 {
-		return fmt.Errorf("no network could start; see %s", filepath.Join(dataDir, "message-mcp.log"))
+
+	// Remote: every user gets their own instance under users/.
+	var owner string
+	if len(remoteCfg.Subjects) > 0 {
+		owner = remoteCfg.Subjects[0]
 	}
 	lockDown(dataDir)
-
-	policyDB, err := sql.Open("sqlite3", "file:"+filepath.Join(dataDir, "policy.db")+"?_txlock=immediate&_journal_mode=WAL")
-	if err != nil {
+	if err := adoptSingleOwnerData(dataDir, owner, log); err != nil {
 		return err
 	}
-	defer policyDB.Close()
-	gate, err := policy.New(ctx, policyDB, policy.DefaultConfig())
-	if err != nil {
-		return fmt.Errorf("policy: %w", err)
-	}
-	lockDown(dataDir)
-
-	exportDir := filepath.Join(dataDir, "exports")
-	go retentionLoop(ctx, nets, exportDir, log)
-
-	s := server.NewMCPServer("message-mcp", version, server.WithToolCapabilities(false))
-	t := tools.New(nets, gate, exportDir)
-	if httpAddr == "" {
-		t.Register(s)
-		log.Info().Str("data_dir", dataDir).Int("networks", len(nets)).Msg("Serving MCP over stdio")
-		return server.ServeStdio(s)
+	maxUsers := defaultMaxUsers
+	if v := os.Getenv("MESSAGE_MCP_MAX_USERS"); v != "" {
+		if maxUsers, err = strconv.Atoi(v); err != nil || maxUsers < 0 {
+			return fmt.Errorf("MESSAGE_MCP_MAX_USERS must be a whole number (0 for no limit), not %q", v)
+		}
 	}
 	auth, err := remote.NewAuthenticator(ctx, remoteCfg)
 	if err != nil {
 		return fmt.Errorf("auth (%s): %w", remoteCfg.Mode, err)
 	}
 	auth.OnRejectedSubject = func(sub string) {
-		log.Warn().Str("subject", sub).Msg("Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS; add it there if this is you")
+		log.Warn().Str("subject", sub).Msg("Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS; add it there to give this user access")
 	}
 	forms := remote.NewForms(remoteCfg.PublicURL)
-	t.SetRemote(forms) // before Register: tool descriptions differ in remote mode
-	t.Register(s)
+	opts.forms = forms
+	users := newTenants(ctx, dataDir, opts, maxUsers, log)
+	defer users.stopAll()
+	users.resume(remoteCfg.Subjects)
 	log.Info().Str("addr", httpAddr).Str("public_url", remoteCfg.PublicURL).Str("auth", remoteCfg.Mode).
 		Str("issuer", remoteCfg.Issuer).Str("audience", remoteCfg.Audience).
-		Int("networks", len(nets)).Msg("Serving MCP over Streamable HTTP")
-	return remote.Serve(ctx, httpAddr, remote.Handler(s, auth, forms))
+		Int("allowlist", len(remoteCfg.Subjects)).Int("max_users", maxUsers).Msg("Serving MCP over Streamable HTTP")
+	return remote.Serve(ctx, httpAddr, remote.Handler(users.mcpFor, auth, forms))
 }
 
 // lockDown keeps the data directory and databases owner-only: network

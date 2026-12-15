@@ -48,7 +48,7 @@ type Config struct {
 	Issuer    string   // OAuth issuer, e.g. https://example.authkit.app or https://tenant.us.auth0.com/
 	Audience  string   // expected "aud"; defaults to the MCP resource URL (PublicURL + "/mcp")
 	JWKSURL   string   // optional; discovered from the issuer when empty
-	Subjects  []string // token "sub" values allowed in (the single-owner phase)
+	Subjects  []string // optional allowlist of token "sub" values; empty admits every valid token
 	Scopes    []string // advertised in metadata; optional
 }
 
@@ -105,13 +105,6 @@ func ConfigFromEnv() (Config, error) {
 		}
 	default:
 		return c, fmt.Errorf("MESSAGE_MCP_AUTH_MODE must be %q or %q, not %q", ModeEdisonJWT, ModeOAuth, c.Mode)
-	}
-	if len(c.Subjects) == 0 {
-		// Without an allowlist, anyone the issuer vouches for (every SealGate
-		// user, or anyone who can sign up with the provider) would get this
-		// account's messages. A rejected caller's subject is logged, so the
-		// owner can find theirs by trying once.
-		return c, errors.New("MESSAGE_MCP_ALLOWED_SUBJECTS is required: the token subjects (user IDs) allowed to use this server")
 	}
 	return c, nil
 }
@@ -170,7 +163,7 @@ type Authenticator struct {
 	cfg     Config
 	keyfunc jwt.Keyfunc
 	// OnRejectedSubject, if set, is told the subject of a valid token that is
-	// not on the allowlist (so the owner can find their ID in the logs).
+	// not on the allowlist (so a new user can find their ID in the logs).
 	OnRejectedSubject func(sub string)
 }
 
@@ -251,7 +244,8 @@ func (a *Authenticator) challenge(w http.ResponseWriter, status int, code, desc 
 	http.Error(w, desc, status)
 }
 
-// Middleware requires a valid bearer token from an allowed subject.
+// Middleware requires a valid bearer token, from an allowed subject when an
+// allowlist is set.
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
@@ -266,7 +260,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			a.challenge(w, http.StatusUnauthorized, "invalid_token", "token is invalid or expired")
 			return
 		}
-		if !slices.Contains(a.cfg.Subjects, claims.Subject) {
+		if len(a.cfg.Subjects) > 0 && !slices.Contains(a.cfg.Subjects, claims.Subject) {
 			if a.OnRejectedSubject != nil {
 				a.OnRejectedSubject(claims.Subject)
 			}
