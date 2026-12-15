@@ -76,7 +76,15 @@ jobs:
               out=$(./smoke/message-mcp --version)
             fi
             echo "$out"
-            if [ "$prefix" = message-mcp ]; then grep -q telegram <<<"$out" && grep -qw LINE <<<"$out"; else ! grep -q telegram <<<"$out" && ! grep -qw LINE <<<"$out"; fi
+            # One command per check: bash -e ignores a failure before && and
+            # any command negated with !, so those forms never failed the job.
+            if [ "$prefix" = message-mcp ]; then
+              grep -q '^  telegram[[:space:]]' <<<"$out"
+              grep -q '^  line[[:space:]]' <<<"$out"
+            elif grep -Eq '^  (telegram|line)[[:space:]]' <<<"$out"; then
+              echo "lite build contains Telegram or LINE" >&2
+              exit 1
+            fi
           done
       - uses: actions/upload-artifact@v4
         with:
