@@ -29,6 +29,9 @@ func TestArgs(t *testing.T) {
 
 func TestRunMakesThumbnail(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("ffmpeg not installed; CI must install it so this test runs")
+		}
 		t.Skip("ffmpeg not installed")
 	}
 	dir := t.TempDir()

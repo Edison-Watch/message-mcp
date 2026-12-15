@@ -15,6 +15,7 @@ func TestInputType(t *testing.T) {
 		bridgev2.LoginInputFieldTypeEmail:       "email",
 		bridgev2.LoginInputFieldTypePassword:    "password",
 		bridgev2.LoginInputFieldType2FACode:     "password",
+		bridgev2.LoginInputFieldTypeToken:       "password",
 		"":                                      "password",
 	} {
 		if got := inputType(typ); got != want {

@@ -9,6 +9,8 @@ package ffmpeg
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -59,7 +61,7 @@ func (s *Stream) Output(filename string, kwargs ...KwArgs) *Stream {
 // OverWriteOutput passes -y.
 func (s *Stream) OverWriteOutput() *Stream { s.overwrite = true; return s }
 
-// Silent hides ffmpeg's console output.
+// Silent hides ffmpeg's console output (stderr); errors still carry its detail.
 func (s *Stream) Silent(silent bool) *Stream { s.silent = silent; return s }
 
 // GetArgs returns the ffmpeg arguments for the stream.
@@ -85,9 +87,11 @@ func (s *Stream) GetArgs() []string {
 // Run executes ffmpeg and waits for it.
 func (s *Stream) Run() error {
 	cmd := exec.Command("ffmpeg", s.GetArgs()...)
+	// Keep stderr for the error detail; without Silent, also show it.
 	var stderr bytes.Buffer
-	if s.silent {
-		cmd.Stderr = &stderr
+	cmd.Stderr = &stderr
+	if !s.silent {
+		cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
 	}
 	if err := cmd.Run(); err != nil {
 		if detail := errorDetail(stderr.String()); detail != "" {

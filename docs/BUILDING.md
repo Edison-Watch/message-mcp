@@ -38,7 +38,7 @@ Then build with the `signal` tag, pointing the linker at the library:
 CGO_ENABLED=1 CGO_LDFLAGS="-L/path/to/libsignal/target/release" go build -tags "goolm signal" -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
 
-Sizes today: 91 MB full, 53 MB lite, about 135 MB full with Signal (Signal size estimated, not measured since LINE was added).
+Sizes today: 91 MB full, 53 MB lite, about 130 MB full with Signal (Signal size estimated, not measured since LINE was added).
 
 ## Telegram API credentials
 
