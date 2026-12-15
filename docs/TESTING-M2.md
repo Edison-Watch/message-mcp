@@ -14,10 +14,12 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 | Google Messages | `google` | Google cookies (`SAPISID`, `OSID`, ...) from messages.google.com | first step ✅ |
 | Instagram | `android`, `instagram`, `instagram-password` | username + password (or cookies) | first step ✅ |
 | Messenger | `facebook`, `messenger`, `messenger-lite`, ... | cookies `xs`, `c_user`, `datr` | first step ✅ |
-| LinkedIn | `cookies`, `password` | request headers from linkedin.com (`Cookie`, `X-LI-Track`, ...) | first step ✅ |
+| LinkedIn | browser: `cookies`; else `password` | sign in on linkedin.com in the window that opens; else email + password | first step ✅; real login page loads in the window and capture waits for sign-in ✅; full sign-in on a real account not yet tested |
 | Slack | `email`, `token`, `app` | email, then the code Slack sends | first step ✅ |
 | X DMs | `cookies`, `password`, `google`, `apple` | cookies `ct0`, `auth_token` | first step ✅ |
 | LINE | `dev.highest.matrix.line.qr_login`, `dev.highest.matrix.line.email_login` | QR scan in LINE on the phone, or email and password then a PIN entered on the phone. Logs out LINE for Chrome | starts ✅; QR and email flows blocked by sandbox network |
+
+**Browser sign-in (LinkedIn, local mode).** When message-mcp finds Chrome, Edge, Brave, Chromium, Arc or Vivaldi and a display, linking LinkedIn opens a window on linkedin.com's own sign-in page with a fresh, throwaway profile. The user signs in as usual (password, Google or Apple, 2FA). Once the feed loads, message-mcp reads the session over the DevTools protocol, submits it, closes the window and deletes the profile; nobody copies cookies or headers. If the window fails or is closed, the manual form below is the fallback. Set `MESSAGE_MCP_BROWSER` to a browser binary to choose one, or to `off` to disable this. Without a browser, and in remote mode, LinkedIn defaults to the `password` flow. Other networks are unchanged. `scripts/login-smoke.py ./message-mcp linkedin` runs one login against a local build without an MCP client.
 
 For cookie, PIN, password, or token steps, open the returned loopback link on the machine running message-mcp. Enter the requested credentials in that form, then poll `account_login_status`. The link expires after ten minutes. An accepted submission gets a fresh two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
 

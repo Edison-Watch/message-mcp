@@ -24,6 +24,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog"
 
+	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
 	"github.com/Edison-Watch/message-mcp/internal/networks"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 	"github.com/Edison-Watch/message-mcp/internal/remote"
@@ -105,6 +106,9 @@ func migrateLegacyDB(dataDir string) {
 }
 
 func run(dataDir, only, httpAddr string) error {
+	// Delete sign-in browser profiles (live session cookies) that a killed
+	// process left behind, before anything below can fail and return.
+	browserlogin.SweepStale()
 	// Remote mode: check the auth config before starting anything.
 	var remoteCfg remote.Config
 	if httpAddr != "" {
@@ -151,6 +155,13 @@ func run(dataDir, only, httpAddr string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if warn := browserlogin.Warning(); warn != "" {
+		log.Warn().Msg(warn)
+	}
+	// Sign-in windows keep a temporary browser profile holding live session
+	// cookies; close ours on exit. (Stale ones are swept at the top of run.)
+	defer browserlogin.CloseAll(8 * time.Second)
 
 	if httpAddr == "" {
 		// stdio: one local user, whose data is the data directory itself.

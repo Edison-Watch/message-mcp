@@ -96,5 +96,6 @@ func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *se
 		_ = db.Close()
 		return nil, err
 	}
-	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, Bridge: br, MC: mc}, nil
+	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, BrowserFlow: def.BrowserFlow,
+		PasswordFlow: def.PasswordFlow, PasswordNote: def.PasswordNote, Bridge: br, MC: mc}, nil
 }
