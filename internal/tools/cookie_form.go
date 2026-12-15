@@ -19,7 +19,7 @@ import (
 const cookieFormLifetime = 10 * time.Minute
 const loginVerificationTimeout = 2 * time.Minute
 
-var cookiePage = template.Must(template.New("login").Parse(`<!doctype html>
+var cookiePage = template.Must(template.New("login").Funcs(template.FuncMap{"inputType": inputType}).Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Link {{.Network}}</title>
 <h1>Link {{.Network}}</h1>
 {{if .CookiesParams}}<p>Sign in at {{.CookiesParams.URL}} in another tab. Use your browser's developer tools to copy the listed values into this form. They go only to this message-mcp server.</p>{{else}}<p>{{.Instructions}}</p>{{end}}
@@ -28,7 +28,7 @@ var cookiePage = template.Must(template.New("login").Parse(`<!doctype html>
 {{range .Sources}}<small>{{.Type}} {{.Name}} {{.CookieDomain}}</small>{{end}}</p>{{end}}
 {{else}}{{range .UserInputParams.Fields}}<p><label>{{.Name}}
 {{if .Options}}<select name="{{.ID}}">{{range .Options}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
-{{else}}<input type="password" name="{{.ID}}" {{if not .Optional}}required{{end}}>{{end}}</label> {{.Description}}</p>{{end}}{{end}}
+{{else}}<input type="{{inputType .Type}}" name="{{.ID}}" {{if not .Optional}}required{{end}}>{{end}}</label> {{.Description}}</p>{{end}}{{end}}
 <button type="submit">Link account</button></form></html>`))
 
 // FormHost mounts credential forms on a public router (remote mode).
@@ -238,4 +238,18 @@ func (ls *loginSession) openCookieForm(step *bridgev2.LoginStep) (*cookieForm, e
 	context.AfterFunc(ctx, func() { _ = listener.Close() })
 	go func() { _ = srv.Serve(listener) }()
 	return form, nil
+}
+
+// inputType masks everything except plain identifiers such as an email
+// address, so the user can check what they typed next to a password.
+func inputType(t bridgev2.LoginInputFieldType) string {
+	switch t {
+	case bridgev2.LoginInputFieldTypeUsername:
+		return "text"
+	case bridgev2.LoginInputFieldTypePhoneNumber:
+		return "tel"
+	case bridgev2.LoginInputFieldTypeEmail:
+		return "email"
+	}
+	return "password"
 }

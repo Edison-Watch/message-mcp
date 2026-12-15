@@ -97,7 +97,7 @@ In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC
 ## Railway
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
-   to leave out Telegram).
+   to leave out Telegram and LINE).
 2. Attach a **volume** at `/data` (every user's sessions, messages and audit log live there).
 3. Set the variables above (`MESSAGE_MCP_DATA_KEY` as a secret).
 4. Generate a domain; set `MESSAGE_MCP_PUBLIC_URL` to it.

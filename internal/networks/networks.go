@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 
-	line "github.com/beeper/line/pkg/connector"
 	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
@@ -62,7 +61,7 @@ var registry = []Def{
 		Note: "login with browser cookies and token from your Slack workspace"},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
 		Note: "login with browser cookies from x.com"},
-	{ID: "line", Name: "LINE", New: func() bridgev2.NetworkConnector { return &line.LineConnector{} },
+	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
 		PatchExample: lineQRLogin,
 		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }

@@ -5,7 +5,7 @@
 // passed straight through (MCP over stdio). Everything this launcher prints
 // goes to stderr so stdout stays a clean MCP channel.
 //
-// MESSAGE_MCP_VARIANT=lite picks the build without Telegram (~35% smaller).
+// MESSAGE_MCP_VARIANT=lite picks the build without Telegram and LINE (about half the size).
 "use strict";
 const fs = require("fs");
 const os = require("os");
