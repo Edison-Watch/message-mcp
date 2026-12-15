@@ -106,6 +106,9 @@ func migrateLegacyDB(dataDir string) {
 }
 
 func run(dataDir, only, httpAddr string) error {
+	// Delete sign-in browser profiles (live session cookies) that a killed
+	// process left behind, before anything below can fail and return.
+	browserlogin.SweepStale()
 	// Remote mode: check the auth config before starting anything.
 	var remoteCfg remote.Config
 	if httpAddr != "" {
@@ -157,8 +160,7 @@ func run(dataDir, only, httpAddr string) error {
 		log.Warn().Msg(warn)
 	}
 	// Sign-in windows keep a temporary browser profile holding live session
-	// cookies: delete any a killed process left behind, and close ours on exit.
-	browserlogin.SweepStale()
+	// cookies; close ours on exit. (Stale ones are swept at the top of run.)
 	defer browserlogin.CloseAll(8 * time.Second)
 
 	if httpAddr == "" {

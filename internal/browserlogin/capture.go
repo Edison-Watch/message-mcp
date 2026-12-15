@@ -54,9 +54,10 @@ var live = struct {
 	m map[*Session]struct{}
 }{m: map[*Session]struct{}{}}
 
-// CloseAll stops every running sign-in window and waits up to timeout for
-// each to close its browser and delete its temporary profile, which holds
-// live session cookies. Call it before the process exits.
+// CloseAll stops every running sign-in window and waits up to timeout in
+// total for them to close their browsers and delete their temporary profiles,
+// which hold live session cookies. The bound is overall, not per window, so
+// exit never waits longer than timeout. Call it before the process exits.
 func CloseAll(timeout time.Duration) {
 	live.Lock()
 	var all []*Session

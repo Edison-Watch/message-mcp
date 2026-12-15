@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive one account login against a local message-mcp binary, for manual testing.
 
-Usage: scripts/login-smoke.py ./message-mcp slack [flow]
+Usage: scripts/login-smoke.py ./message-mcp linkedin [flow]
 
 It starts the binary over stdio with a throwaway data directory, calls
 account_login_start, then prints account_login_status every 3 seconds until
@@ -9,10 +9,13 @@ the login completes, fails or asks for typed input. Sign in in the browser
 window that opens. It gives up after 16 minutes (a sign-in window lives 15).
 The data directory is deleted at the end, and message-mcp deletes the
 browser profile it made when it exits, so the test leaves no session on
-disk, including after Ctrl-C.
+disk, including after Ctrl-C. If message-mcp has to be killed before it
+cleans up, this script deletes the profiles it made during the run.
 """
 
+import glob
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -26,6 +29,7 @@ def main() -> None:
     binary, network = sys.argv[1], sys.argv[2]
     flow = sys.argv[3] if len(sys.argv) > 3 else ""
     data_dir = tempfile.mkdtemp(prefix="message-mcp-smoke-")
+    started = time.time()
     proc = subprocess.Popen(
         [binary, "-networks", network, "-data-dir", data_dir],
         stdin=subprocess.PIPE,
@@ -56,13 +60,12 @@ def main() -> None:
             return json.dumps(res["error"])
         return "\n".join(c.get("text", "") for c in res["result"].get("content", []))
 
-    rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "login-smoke", "version": "0"}})
-    proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
-
     args = {"network": network}
     if flow:
         args["flow"] = flow
     try:
+        rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "login-smoke", "version": "0"}})
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         out = tool("account_login_start", args)
         print("start:", out, flush=True)
         last = out
@@ -88,6 +91,15 @@ def main() -> None:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
+            # Killed before its own cleanup: delete the sign-in profiles (live
+            # session cookies) made during this run.
+            for d in glob.glob(os.path.join(tempfile.gettempdir(), "message-mcp-login-*")):
+                try:
+                    if os.path.getmtime(d) >= started - 1:
+                        shutil.rmtree(d, ignore_errors=True)
+                except OSError:
+                    pass
         # Show why a login failed before the data directory (and its log) goes.
         try:
             with open(f"{data_dir}/message-mcp.log") as log:

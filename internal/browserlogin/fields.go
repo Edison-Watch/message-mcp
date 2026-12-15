@@ -144,8 +144,11 @@ func domainMatches(have, want string) bool {
 func bodyField(body, contentType, name string) string {
 	trimmed := strings.TrimSpace(body)
 	if strings.HasPrefix(trimmed, "{") {
+		// UseNumber keeps numeric IDs above 2^53 exact.
+		dec := json.NewDecoder(strings.NewReader(trimmed))
+		dec.UseNumber()
 		var m map[string]any
-		if json.Unmarshal([]byte(trimmed), &m) == nil {
+		if dec.Decode(&m) == nil {
 			return scalar(m[name])
 		}
 	}
@@ -170,6 +173,8 @@ func scalar(v any) string {
 		return ""
 	case string:
 		return x
+	case json.Number:
+		return x.String()
 	case float64:
 		// 'f' keeps large numeric IDs exact; %v would print 1.23456789e+08.
 		return strconv.FormatFloat(x, 'f', -1, 64)

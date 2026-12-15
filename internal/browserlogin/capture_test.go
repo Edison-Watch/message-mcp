@@ -120,10 +120,11 @@ func TestBodyField(t *testing.T) {
 }
 
 // testBrowser finds a browser for the real-browser tests. MESSAGE_MCP_TEST_BROWSER
-// names one explicitly; MESSAGE_MCP_BROWSER=off skips them.
+// names one explicitly; MESSAGE_MCP_BROWSER=off (or none, or 0) skips them.
 func testBrowser(t *testing.T) string {
-	if os.Getenv(EnvBrowser) == "off" {
-		t.Skip(EnvBrowser + "=off")
+	switch os.Getenv(EnvBrowser) {
+	case "off", "none", "0":
+		t.Skip(EnvBrowser + " disables browser sign-in")
 	}
 	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
 		return p
@@ -196,14 +197,20 @@ func TestCaptureTimesOut(t *testing.T) {
 	browser := testBrowser(t)
 	srv := fakeSite()
 	defer srv.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
+	// Startup gets a generous budget; the deadline under test starts once the
+	// browser is up, so a slow machine cannot fail Start itself.
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	startup := time.AfterFunc(60*time.Second, func() { cancel(errors.New("browser startup took over 60s")) })
 	s, err := Start(ctx, browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true,
 		Fields: []bridgev2.LoginCookieField{{ID: "x", Required: true, Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "never"}}}}})
+	startup.Stop()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Result(); !errors.Is(err, context.DeadlineExceeded) {
+	// Ending ctx is what a sign-in deadline does; Result must then report it.
+	time.AfterFunc(2*time.Second, func() { cancel(nil) })
+	if _, err := s.Result(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -393,5 +400,18 @@ func TestStartFailsWhenBrowserExitsEarly(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("Start took %v to notice the browser exited", d)
+	}
+}
+
+func TestBodyFieldKeepsLargeNumbers(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`{"id": 9007199254740993}`, "9007199254740993"},
+		{`{"id": 123456789}`, "123456789"},
+		{`{"id": "abc"}`, "abc"},
+		{`{"id": null}`, ""},
+	} {
+		if got := bodyField(tc.body, "application/json", "id"); got != tc.want {
+			t.Errorf("bodyField(%s) = %q, want %q", tc.body, got, tc.want)
+		}
 	}
 }

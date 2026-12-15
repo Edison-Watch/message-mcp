@@ -70,7 +70,7 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 		}
 	}
 	var browserErr error
-	if step.Type == bridgev2.LoginStepTypeCookies && ls.browser != "" && ls.net.BrowserFlow != "" {
+	if step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && ls.browser != "" && ls.net.BrowserFlow != "" {
 		res, ok, err := ls.browserResult(step)
 		if ok || err != nil {
 			return res, err

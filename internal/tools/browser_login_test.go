@@ -126,3 +126,17 @@ func TestNetworkWithoutBrowserFlowKeepsForm(t *testing.T) {
 		t.Fatalf("expected the plain form and no browser: %v", d)
 	}
 }
+
+// A cookies step without parameters must not reach the browser path, which
+// reads them, and must not crash the login.
+func TestCookiesStepWithoutParamsSkipsBrowser(t *testing.T) {
+	ls := &loginSession{
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: "/nonexistent/browser",
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies},
+		proc: cookieTestLogin{submit: func(map[string]string) (*bridgev2.LoginStep, error) { return nil, nil }},
+	}
+	_, _ = ls.result("")
+	if ls.capture != nil {
+		t.Fatal("browser capture started without parameters")
+	}
+}
