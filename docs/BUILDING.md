@@ -4,19 +4,35 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack, X, LINE | 91 MB | 29 MB |
-| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 53 MB | 19 MB |
+| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X, LINE | 89 MB | 29 MB |
+| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 50 MB | 18 MB |
 | + Signal | add `signal` | adds Signal | +39 MB | |
+| + Slack | add `slack` | adds Slack (not yet working, see [Slack](#slack)) | +2.6 MB | |
 
 Telegram is about 35% of the full binary: its whole API schema is generated Go code. LINE is most of the rest of the gap: a pure-Go port of its Letter Sealing encryption module. LINE makes video thumbnails with the `ffmpeg` command when it is installed; `third_party/ffmpeg-go` stands in for the upstream wrapper, which pulled in the AWS SDK.
 
-## Default build (9 networks, no Signal)
+## Default build (8 networks, no Signal or Slack)
 
 Needs Go (the toolchain line in go.mod fetches Go 1.27.2 automatically) and a C compiler (SQLite).
 
 ```bash
 CGO_ENABLED=1 go build -tags goolm -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
+
+## Slack
+
+Slack is out of the default build since 2026-12-15. The code is kept; build with `-tags slack`
+(for example `-tags "goolm slack"`) to try it. Where it stands after live tests on macOS with
+Google sign-in:
+
+- Works: the window opens on slack.com, the sign-in finishing in a second tab is followed,
+  "use Slack in your browser" is clicked automatically, both values are captured (the `d`
+  cookie is URL-decoded), and the window and its profile are cleaned up.
+- Not working: Slack rejected the captured session when message-mcp verified it. The reason
+  was hidden at the time; it is now logged and shown in the failed status. message-mcp also
+  now picks the workspace in the `app.slack.com/client/<team>` URL, in case the user is in
+  several workspaces, but that has not been live-tested.
+- The email-code flow (`email`) has not been live-tested either.
 
 ## With Signal
 
@@ -38,7 +54,7 @@ Then build with the `signal` tag, pointing the linker at the library:
 CGO_ENABLED=1 CGO_LDFLAGS="-L/path/to/libsignal/target/release" go build -tags "goolm signal" -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
 
-Sizes today: 91 MB full, 53 MB lite, about 130 MB full with Signal (Signal size estimated, not measured since LINE was added).
+Sizes today: 89 MB full, 50 MB lite, about 128 MB full with Signal (Signal size estimated, not measured since LINE was added).
 
 ## Telegram API credentials
 

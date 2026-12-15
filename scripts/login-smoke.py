@@ -101,7 +101,7 @@ def main() -> None:
             # Any sign-in profile it left is in tmp_dir, deleted with data_dir.
         # Show why a login failed before the data directory (and its log) goes.
         try:
-            with open(f"{data_dir}/message-mcp.log") as log:
+            with open(f"{data_dir}/message-mcp.log", encoding="utf-8", errors="replace") as log:
                 problems = [line.rstrip() for line in log if '"level":"warn"' in line or '"level":"error"' in line]
             if problems:
                 print("message-mcp warnings and errors:", *problems[-20:], sep="\n", flush=True)

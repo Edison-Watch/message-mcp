@@ -11,6 +11,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 )
 
 // testBrowser: see the browserlogin package's tests.
@@ -40,7 +41,7 @@ func TestCookieStepUsesBrowser(t *testing.T) {
 	defer srv.Close()
 	got := make(chan map[string]string, 1)
 	ls := &loginSession{
-		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: browser,
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}}, browser: browser,
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
 			URL: srv.URL, Hidden: true, // no display in CI
 			Fields: []bridgev2.LoginCookieField{{ID: "session", Required: true,
@@ -77,7 +78,7 @@ func TestCookieStepUsesBrowser(t *testing.T) {
 // When the browser cannot start, the manual form is the fallback and says why.
 func TestBrowserFailureFallsBackToForm(t *testing.T) {
 	ls := &loginSession{
-		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: "/nonexistent/browser",
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}}, browser: "/nonexistent/browser",
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{
 			URL: "https://www.linkedin.com", Fields: []bridgev2.LoginCookieField{{ID: "li_at", Required: true}},
 		}},
@@ -132,7 +133,7 @@ func TestNetworkWithoutBrowserFlowKeepsForm(t *testing.T) {
 // reads them, and must not crash the login.
 func TestCookiesStepWithoutParamsSkipsBrowser(t *testing.T) {
 	ls := &loginSession{
-		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", BrowserFlow: "cookies"}, browser: "/nonexistent/browser",
+		ctx: t.Context(), net: &Net{ID: "linkedin", Name: "LinkedIn", Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}}, browser: "/nonexistent/browser",
 		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies},
 		proc: cookieTestLogin{submit: func(map[string]string) (*bridgev2.LoginStep, error) { return nil, nil }},
 	}

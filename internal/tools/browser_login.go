@@ -71,6 +71,9 @@ func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallTo
 func (ls *loginSession) launch(c *browserCapture) {
 	ctx, cancel := context.WithTimeout(ls.ctx, browserLoginLifetime)
 	params := *c.step.CookiesParams
+	if ls.net.PatchCookies != nil {
+		ls.net.PatchCookies(&params)
+	}
 	sess, err := browserlogin.Start(ctx, ls.browser, &params)
 	ls.mu.Lock()
 	c.sess, c.err = sess, err
@@ -113,7 +116,7 @@ func (ls *loginSession) awaitCapture(c *browserCapture, cancel context.CancelFun
 			// Connector errors may quote a submitted credential: remove them
 			// before the reason goes to the log or the agent.
 			reason := redactValues(err.Error(), values)
-			zerolog.Ctx(ls.ctx).Warn().Str("reason", reason).Msg("Network rejected the session captured from the sign-in window")
+			zerolog.Ctx(ls.ctx).Warn().Str("reason", reason).Msg("Submitting the session captured from the sign-in window failed")
 			return nil, fmt.Errorf("the network rejected the signed-in session (%s); restart account linking", reason)
 		}
 		return next, nil
