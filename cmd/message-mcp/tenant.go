@@ -37,6 +37,7 @@ type tenantOpts struct {
 // in its own data directory. Users share nothing but the process.
 type tenant struct {
 	server *server.MCPServer
+	nets   []*tools.Net
 	stop   func()
 }
 
@@ -97,7 +98,7 @@ func startTenant(ctx context.Context, dir string, o tenantOpts, log zerolog.Logg
 	}
 	t.Register(s)
 	log.Info().Int("networks", len(nets)).Msg("Accounts opened")
-	return &tenant{server: s, stop: stop}, nil
+	return &tenant{server: s, nets: nets, stop: stop}, nil
 }
 
 // userDir is a user's data directory. The subject is hashed so any string is
@@ -266,8 +267,8 @@ func adoptSingleOwnerData(root, owner string, log zerolog.Logger) error {
 		}
 		to := filepath.Join(dest, e.Name())
 		if _, err := os.Lstat(to); err == nil {
-			log.Warn().Str("file", e.Name()).Msg("Not moving single-owner file: the owner's directory already has one")
-			continue
+			// Starting anyway would hide the old data from its owner.
+			return fmt.Errorf("cannot move %s to the owner's directory %s: it already has one; move or remove one of them by hand", e.Name(), dest)
 		}
 		if err := os.Rename(filepath.Join(root, e.Name()), to); err != nil {
 			return fmt.Errorf("move %s to the owner's directory: %w", e.Name(), err)

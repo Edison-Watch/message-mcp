@@ -4,7 +4,8 @@ The same binary serves MCP over **Streamable HTTP** with `--http`, so it can run
 cloud. The stdio server (the default, no `--http`) is unchanged and needs none of this.
 
 Two auth modes, chosen with `MESSAGE_MCP_AUTH_MODE`. Both verify a signed JWT against the issuer's
-public keys. Every valid token gets in, unless you set an allowlist.
+public keys. Every valid token gets in, unless you set an allowlist or the server reaches its user
+limit (see Users below).
 
 | Mode | For | How the caller gets a token |
 |---|---|---|
@@ -22,13 +23,14 @@ public keys. Every valid token gets in, unless you set an allowlist.
               /healthz
 ```
 
-**Users:** every caller with a valid token gets their own accounts. In `edison-jwt` mode that is
+**Users:** every caller with a valid token gets their own accounts, within the allowlist and the
+user limit below. In `edison-jwt` mode that is
 every signed-in SealGate user; in `oauth` mode, everyone your provider signs in. The server keeps
 each user's linked accounts, messages, media, policy limits and audit log in their own directory,
 `<data-dir>/users/<hash of subject>/`, and gives them their own MCP server. One user cannot see or
 use another user's accounts. A user's networks start on their first call and keep running until
 the process stops, so they keep receiving messages. After a restart, the server reopens every
-user who has a directory.
+user who has a directory. With an allowlist, it reopens only the listed users.
 
 `MESSAGE_MCP_MAX_USERS` (default 100) limits how many users can have a directory. A new user past
 the limit gets 503. Each active user keeps a connection to each linked network open, and all users

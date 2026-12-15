@@ -95,9 +95,35 @@ func TestUsersHaveSeparateAccounts(t *testing.T) {
 	if bytes.Contains([]byte(bobAccounts), []byte("alice_on_alpha")) {
 		t.Fatalf("bob sees alice's account: %s", bobAccounts)
 	}
-	bobAudit, _ := callTool(t, ts, "bob", "audit_log", nil)
-	if bytes.Contains([]byte(bobAudit), []byte("alice")) {
+	// Alice receives a message and replies, which writes an audit entry.
+	alice, _ := ts.get(context.Background(), "alice")
+	ul, err := alice.nets[0].Bridge.GetExistingUserLoginByID(context.Background(), "alice_on_alpha")
+	if err != nil || ul == nil {
+		t.Fatalf("alice's login: %v", err)
+	}
+	alice.nets[0].Bridge.Network.(*fakenet.Connector).Receive(ul, "c1", "friend", "Friend", "hi alice", nil, false)
+	var chatID string
+	deadline := time.Now().Add(10 * time.Second)
+	for chatID == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("alice's chat never appeared")
+		}
+		text, _ := callTool(t, ts, "alice", "chats_list", nil)
+		var chats []map[string]any
+		if json.Unmarshal([]byte(text), &chats) == nil && len(chats) == 1 {
+			chatID, _ = chats[0]["chat_id"].(string)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	callTool(t, ts, "alice", "messages_send", map[string]any{"chat_id": chatID, "text": "hi from alice"})
+	if aliceAudit, _ := callTool(t, ts, "alice", "audit_log", nil); aliceAudit == "No send attempts yet." {
+		t.Fatal("alice's send was not audited")
+	}
+	if bobAudit, _ := callTool(t, ts, "bob", "audit_log", nil); bobAudit != "No send attempts yet." {
 		t.Fatalf("bob sees alice's audit log: %s", bobAudit)
+	}
+	if bobChats, _ := callTool(t, ts, "bob", "chats_list", nil); bytes.Contains([]byte(bobChats), []byte(chatID)) {
+		t.Fatalf("bob sees alice's chat: %s", bobChats)
 	}
 
 	// Each user's data lives in their own directory.
@@ -221,6 +247,17 @@ func TestSingleOwnerDataNeedsAnOwner(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "whatsapp.db")); err != nil {
 		t.Fatal("data moved without an owner")
+	}
+	// A file the owner already has is a conflict: refuse, move nothing.
+	dest := userDir(root, "owner")
+	if err := os.MkdirAll(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, "whatsapp.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := adoptSingleOwnerData(root, "owner", zerolog.Nop()); err == nil {
+		t.Fatal("started over a conflicting file")
 	}
 	// An empty root (a new server) needs no owner.
 	if err := adoptSingleOwnerData(t.TempDir(), "", zerolog.Nop()); err != nil {

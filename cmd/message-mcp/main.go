@@ -168,6 +168,7 @@ func run(dataDir, only, httpAddr string) error {
 	if len(remoteCfg.Subjects) > 0 {
 		owner = remoteCfg.Subjects[0]
 	}
+	lockDown(dataDir)
 	if err := adoptSingleOwnerData(dataDir, owner, log); err != nil {
 		return err
 	}
