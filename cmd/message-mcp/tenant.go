@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/Edison-Watch/message-mcp/internal/app"
 	"github.com/Edison-Watch/message-mcp/internal/networks"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
+	"github.com/Edison-Watch/message-mcp/internal/remote"
 	"github.com/Edison-Watch/message-mcp/internal/secure"
 	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
@@ -108,10 +110,11 @@ func userDir(root, subject string) string {
 // tenants starts each user's instance on their first call and keeps it
 // running (so it keeps receiving messages) until the process stops.
 type tenants struct {
-	ctx  context.Context
-	root string
-	opts tenantOpts
-	log  zerolog.Logger
+	ctx      context.Context
+	root     string
+	opts     tenantOpts
+	log      zerolog.Logger
+	maxUsers int // users with a data directory; 0 means no limit
 
 	mu    sync.Mutex
 	bySub map[string]*tenantEntry
@@ -123,8 +126,34 @@ type tenantEntry struct {
 	err   error
 }
 
-func newTenants(ctx context.Context, root string, o tenantOpts, log zerolog.Logger) *tenants {
-	return &tenants{ctx: ctx, root: root, opts: o, log: log, bySub: map[string]*tenantEntry{}}
+func newTenants(ctx context.Context, root string, o tenantOpts, maxUsers int, log zerolog.Logger) *tenants {
+	return &tenants{ctx: ctx, root: root, opts: o, maxUsers: maxUsers, log: log, bySub: map[string]*tenantEntry{}}
+}
+
+// subjectFile, in each user's directory, holds the subject the directory
+// belongs to, so the server can reopen every user after a restart.
+const subjectFile = "subject"
+
+// claimDir creates a new user's directory, unless the user limit is reached.
+// Called with ts.mu held, so two new users cannot both take the last place.
+func (ts *tenants) claimDir(subject string) error {
+	dir := userDir(ts.root, subject)
+	if _, err := os.Stat(dir); err == nil {
+		return writeSubject(dir, subject) // also backfills directories from before the file existed
+	}
+	if ts.maxUsers > 0 {
+		if entries, _ := os.ReadDir(filepath.Dir(dir)); len(entries) >= ts.maxUsers {
+			return remote.ErrUserLimit
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return writeSubject(dir, subject)
+}
+
+func writeSubject(dir, subject string) error {
+	return os.WriteFile(filepath.Join(dir, subjectFile), []byte(subject), 0o600)
 }
 
 // get returns the subject's instance, starting it if needed. Concurrent
@@ -133,6 +162,15 @@ func (ts *tenants) get(ctx context.Context, subject string) (*tenant, error) {
 	ts.mu.Lock()
 	e := ts.bySub[subject]
 	if e == nil {
+		if err := ts.claimDir(subject); err != nil {
+			ts.mu.Unlock()
+			if !errors.Is(err, remote.ErrUserLimit) {
+				ts.log.Err(err).Msg("Could not create a user's data directory")
+			} else {
+				ts.log.Warn().Str("subject", subject).Int("max_users", ts.maxUsers).Msg("Refused a new user: the user limit is reached")
+			}
+			return nil, err
+		}
 		e = &tenantEntry{ready: make(chan struct{})}
 		ts.bySub[subject] = e
 		go ts.start(subject, e)
@@ -169,13 +207,21 @@ func (ts *tenants) mcpFor(ctx context.Context, subject string) (*server.MCPServe
 	return t.server, nil
 }
 
-// resume reopens, in the background, every allowed user who already has a
-// data directory, so their accounts receive messages before their next call.
-func (ts *tenants) resume(subjects []string) {
-	for _, sub := range subjects {
-		if _, err := os.Stat(userDir(ts.root, sub)); err == nil {
-			go func() { _, _ = ts.get(ts.ctx, sub) }()
+// resume reopens, in the background, every user who has a data directory,
+// so their accounts receive messages before their next call. With an
+// allowlist, only listed users are reopened.
+func (ts *tenants) resume(allowed []string) {
+	dirs, _ := filepath.Glob(filepath.Join(ts.root, "users", "*", subjectFile))
+	for _, f := range dirs {
+		raw, err := os.ReadFile(f)
+		sub := string(raw)
+		if err != nil || sub == "" || userDir(ts.root, sub) != filepath.Dir(f) {
+			continue
 		}
+		if len(allowed) > 0 && !slices.Contains(allowed, sub) {
+			continue
+		}
+		go func() { _, _ = ts.get(ts.ctx, sub) }()
 	}
 }
 
@@ -197,7 +243,8 @@ func (ts *tenants) stopAll() {
 
 // adoptSingleOwnerData moves data from before multi-user support (stored
 // directly in the root) into the first allowed subject's directory: that
-// subject was the single owner. Later runs find nothing left to move.
+// subject was the single owner. Later runs find nothing left to move. With
+// such data and no owner to give it to, it refuses rather than guess.
 func adoptSingleOwnerData(root, owner string, log zerolog.Logger) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -210,6 +257,9 @@ func adoptSingleOwnerData(root, owner string, log zerolog.Logger) error {
 	for _, e := range entries {
 		if keep[e.Name()] || strings.HasPrefix(e.Name(), ".") {
 			continue
+		}
+		if owner == "" {
+			return fmt.Errorf("found data from a single-owner server (%s) in %s: set MESSAGE_MCP_ALLOWED_SUBJECTS to the previous owner's user ID for one start so it moves to them, then remove it", e.Name(), root)
 		}
 		if err := os.MkdirAll(dest, 0o700); err != nil {
 			return err
@@ -225,6 +275,9 @@ func adoptSingleOwnerData(root, owner string, log zerolog.Logger) error {
 		moved = append(moved, e.Name())
 	}
 	if len(moved) > 0 {
+		if err := writeSubject(dest, owner); err != nil {
+			return err
+		}
 		log.Info().Str("subject", owner).Str("data_dir", dest).Strs("moved", moved).Msg("Moved single-owner data to the first allowed subject")
 	}
 	return nil

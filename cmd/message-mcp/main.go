@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,10 @@ import (
 	"github.com/Edison-Watch/message-mcp/internal/secure"
 	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
+
+// defaultMaxUsers caps how many users can have accounts on a hosted server:
+// each one keeps up to one connection per network open.
+const defaultMaxUsers = 100
 
 // retention is how long messages and media are kept on disk.
 const retention = 30 * 24 * time.Hour
@@ -158,9 +163,19 @@ func run(dataDir, only, httpAddr string) error {
 		return server.ServeStdio(t.server)
 	}
 
-	// Remote: every allowed subject gets their own instance under users/.
-	if err := adoptSingleOwnerData(dataDir, remoteCfg.Subjects[0], log); err != nil {
+	// Remote: every user gets their own instance under users/.
+	var owner string
+	if len(remoteCfg.Subjects) > 0 {
+		owner = remoteCfg.Subjects[0]
+	}
+	if err := adoptSingleOwnerData(dataDir, owner, log); err != nil {
 		return err
+	}
+	maxUsers := defaultMaxUsers
+	if v := os.Getenv("MESSAGE_MCP_MAX_USERS"); v != "" {
+		if maxUsers, err = strconv.Atoi(v); err != nil || maxUsers < 0 {
+			return fmt.Errorf("MESSAGE_MCP_MAX_USERS must be a whole number (0 for no limit), not %q", v)
+		}
 	}
 	auth, err := remote.NewAuthenticator(ctx, remoteCfg)
 	if err != nil {
@@ -171,12 +186,12 @@ func run(dataDir, only, httpAddr string) error {
 	}
 	forms := remote.NewForms(remoteCfg.PublicURL)
 	opts.forms = forms
-	users := newTenants(ctx, dataDir, opts, log)
+	users := newTenants(ctx, dataDir, opts, maxUsers, log)
 	defer users.stopAll()
 	users.resume(remoteCfg.Subjects)
 	log.Info().Str("addr", httpAddr).Str("public_url", remoteCfg.PublicURL).Str("auth", remoteCfg.Mode).
 		Str("issuer", remoteCfg.Issuer).Str("audience", remoteCfg.Audience).
-		Int("users", len(remoteCfg.Subjects)).Msg("Serving MCP over Streamable HTTP")
+		Int("allowlist", len(remoteCfg.Subjects)).Int("max_users", maxUsers).Msg("Serving MCP over Streamable HTTP")
 	return remote.Serve(ctx, httpAddr, remote.Handler(users.mcpFor, auth, forms))
 }
 

@@ -48,6 +48,10 @@ func (f *Forms) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.ServeHTTP(w, r)
 }
 
+// ErrUserLimit is returned by an MCPFor when the server has no room for a new
+// user; the caller gets a 503 that says so.
+var ErrUserLimit = errors.New("this server has reached its user limit (MESSAGE_MCP_MAX_USERS)")
+
 // MCPFor returns the MCP server that serves an authenticated subject. Each
 // user gets their own server, so MCP sessions and data never cross users.
 type MCPFor func(ctx context.Context, subject string) (*server.MCPServer, error)
@@ -80,7 +84,10 @@ func perSubject(mcpFor MCPFor) http.Handler {
 		mu.Unlock()
 		if stream == nil {
 			s, err := mcpFor(r.Context(), sub)
-			if err != nil {
+			if errors.Is(err, ErrUserLimit) {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			} else if err != nil {
 				http.Error(w, "your message accounts could not be opened; try again shortly", http.StatusServiceUnavailable)
 				return
 			}

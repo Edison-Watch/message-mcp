@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
@@ -30,7 +33,7 @@ func newTestTenants(t *testing.T, root string) *tenants {
 		defs: []networks.Def{{ID: "alpha", Name: "Alpha", Server: "alpha.mcp.local",
 			// A fresh connector per start: each user's bridge has its own.
 			New: func() bridgev2.NetworkConnector { return fakenet.New("alpha", "Alpha") }}}}
-	ts := newTenants(ctx, root, o, zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel))
+	ts := newTenants(ctx, root, o, 0, zerolog.New(zerolog.NewTestWriter(t)).Level(zerolog.WarnLevel))
 	t.Cleanup(func() { cancel(); ts.stopAll() })
 	return ts
 }
@@ -157,5 +160,70 @@ func TestSingleOwnerDataMovesToFirstSubject(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
 			t.Fatalf("%s should stay in the root: %v", name, err)
 		}
+	}
+}
+
+func TestUserLimitRefusesOnlyNewUsers(t *testing.T) {
+	ts := newTestTenants(t, t.TempDir())
+	ts.maxUsers = 2
+	for _, u := range []string{"u1", "u2"} {
+		if _, err := ts.get(context.Background(), u); err != nil {
+			t.Fatalf("%s: %v", u, err)
+		}
+	}
+	if _, err := ts.get(context.Background(), "u3"); !errors.Is(err, remote.ErrUserLimit) {
+		t.Fatalf("third user: %v", err)
+	}
+	if _, err := ts.get(context.Background(), "u1"); err != nil {
+		t.Fatalf("existing user refused: %v", err)
+	}
+}
+
+func TestResumeReopensEveryUserWithADirectory(t *testing.T) {
+	root := t.TempDir()
+	first := newTestTenants(t, root)
+	for _, u := range []string{"dana", "eli"} {
+		if _, err := first.get(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first.stopAll()
+
+	second := newTestTenants(t, root)
+	second.resume(nil)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		second.mu.Lock()
+		n := len(second.bySub)
+		second.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("reopened %d users, want 2", n)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, u := range []string{"dana", "eli"} {
+		if _, ok := second.bySub[u]; !ok {
+			t.Fatalf("%s not reopened", u)
+		}
+	}
+}
+
+func TestSingleOwnerDataNeedsAnOwner(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "whatsapp.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := adoptSingleOwnerData(root, "", zerolog.Nop()); err == nil || !strings.Contains(err.Error(), "MESSAGE_MCP_ALLOWED_SUBJECTS") {
+		t.Fatalf("want a refusal naming the variable, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "whatsapp.db")); err != nil {
+		t.Fatal("data moved without an owner")
+	}
+	// An empty root (a new server) needs no owner.
+	if err := adoptSingleOwnerData(t.TempDir(), "", zerolog.Nop()); err != nil {
+		t.Fatal(err)
 	}
 }

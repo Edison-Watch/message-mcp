@@ -218,13 +218,13 @@ func TestFormsAreMountedOnlyWhileOpen(t *testing.T) {
 	}
 }
 
-func TestConfigRequiresOwnerAllowlist(t *testing.T) {
+func TestConfigAllowlistIsOptional(t *testing.T) {
 	t.Setenv("MESSAGE_MCP_AUTH_MODE", "oauth")
 	t.Setenv("MESSAGE_MCP_PUBLIC_URL", "https://mm.example.com")
 	t.Setenv("MESSAGE_MCP_OAUTH_ISSUER", "https://issuer.example/")
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "")
-	if _, err := ConfigFromEnv(); err == nil || !strings.Contains(err.Error(), "ALLOWED_SUBJECTS") {
-		t.Fatalf("started without an allowlist: %v", err)
+	if c, err := ConfigFromEnv(); err != nil || len(c.Subjects) != 0 {
+		t.Fatalf("without an allowlist: %+v %v", c, err)
 	}
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "a, b")
 	t.Setenv("MESSAGE_MCP_PUBLIC_URL", "http://mm.example.com")
@@ -235,6 +235,20 @@ func TestConfigRequiresOwnerAllowlist(t *testing.T) {
 	c, err := ConfigFromEnv()
 	if err != nil || c.Audience != "https://mm.example.com/mcp" || len(c.Subjects) != 2 {
 		t.Fatalf("config: %+v %v", c, err)
+	}
+}
+
+func TestWithoutAllowlistEveryValidTokenGetsIn(t *testing.T) {
+	f := newFixture(t)
+	f.auth.cfg.Subjects = nil
+	for _, sub := range []string{owner, "user_anyone"} {
+		if got := f.whoami(t, sub); got != "you are "+sub {
+			t.Fatalf("%s reached %q", sub, got)
+		}
+	}
+	// A bad token is still refused.
+	if resp := f.post(t, f.token(t, func(c *jwt.RegisteredClaims) { c.Issuer = "https://evil.example/" })); resp.StatusCode != 401 {
+		t.Fatalf("forged issuer: %d", resp.StatusCode)
 	}
 }
 
@@ -322,10 +336,9 @@ func TestEdisonJWTConfigDefaults(t *testing.T) {
 		t.Fatalf("audience override: %+v", c)
 	}
 	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", "")
-	if _, err = ConfigFromEnv(); err == nil {
-		t.Fatal("edison-jwt started without an owner allowlist")
+	if _, err = ConfigFromEnv(); err != nil {
+		t.Fatalf("edison-jwt without an allowlist: %v", err)
 	}
-	t.Setenv("MESSAGE_MCP_ALLOWED_SUBJECTS", owner)
 	t.Setenv("MESSAGE_MCP_AUTH_MODE", "open")
 	if _, err = ConfigFromEnv(); err == nil {
 		t.Fatal("accepted an unknown auth mode")

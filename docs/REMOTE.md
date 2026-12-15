@@ -4,7 +4,7 @@ The same binary serves MCP over **Streamable HTTP** with `--http`, so it can run
 cloud. The stdio server (the default, no `--http`) is unchanged and needs none of this.
 
 Two auth modes, chosen with `MESSAGE_MCP_AUTH_MODE`. Both verify a signed JWT against the issuer's
-public keys and admit only the subjects (user IDs) on the allowlist.
+public keys. Every valid token gets in, unless you set an allowlist.
 
 | Mode | For | How the caller gets a token |
 |---|---|---|
@@ -22,32 +22,36 @@ public keys and admit only the subjects (user IDs) on the allowlist.
               /healthz
 ```
 
-**Users:** the server refuses to start without `MESSAGE_MCP_ALLOWED_SUBJECTS`. Every SealGate
-user (or anyone your OAuth provider signs in) can present a valid token, but only listed subjects
-get in. Others get 403, and their subject is logged
-(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`). To add a user, have them call
-the server once through SealGate, copy the subject from the log, add it to the list, and redeploy.
+**Users:** every caller with a valid token gets their own accounts. In `edison-jwt` mode that is
+every signed-in SealGate user; in `oauth` mode, everyone your provider signs in. The server keeps
+each user's linked accounts, messages, media, policy limits and audit log in their own directory,
+`<data-dir>/users/<hash of subject>/`, and gives them their own MCP server. One user cannot see or
+use another user's accounts. A user's networks start on their first call and keep running until
+the process stops, so they keep receiving messages. After a restart, the server reopens every
+user who has a directory.
 
-Each listed user has separate accounts. The server keeps every user's linked accounts, messages,
-media, policy limits and audit log in their own directory, `<data-dir>/users/<hash of subject>/`,
-and gives them their own MCP server. One user cannot see or use another user's accounts. A
-user's networks start on their first call and keep running until the process stops, so they keep
-receiving messages. After a restart, the server reopens every user who has a directory.
+`MESSAGE_MCP_MAX_USERS` (default 100) limits how many users can have a directory. A new user past
+the limit gets 503. Each active user keeps a connection to each linked network open, and all users
+share one outbound IP, which networks can count against ban limits (see the ban-risk chart in the
+README).
 
-The server is sized for a small team (tens of users). Each active user runs a connection to each
-linked network, and all users share one outbound IP, which networks can count against ban limits
-(see the ban-risk chart in the README).
+To limit the server to some users, set `MESSAGE_MCP_ALLOWED_SUBJECTS` to their subjects (user IDs).
+Others then get 403, and their subject is logged
+(`Valid token from a subject not in MESSAGE_MCP_ALLOWED_SUBJECTS`).
 
 **Upgrading from a single-owner server:** at startup the server moves any data in the root of the
-data directory into the directory of the **first** subject in `MESSAGE_MCP_ALLOWED_SUBJECTS`. Keep
-the existing owner first in the list. The log and `data.key` stay in the root.
+data directory into the directory of the **first** subject in `MESSAGE_MCP_ALLOWED_SUBJECTS`, the
+former owner. If that data exists and the variable is empty, the server refuses to start. Deploy
+once with the variable unchanged, then remove it to open the server to everyone. The log and
+`data.key` stay in the root.
 
 ## Environment
 
 | Variable | Mode | Default / example |
 |---|---|---|
 | `MESSAGE_MCP_PUBLIC_URL` | all, required | `https://messages.example.com` |
-| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, required | users' `sub` values, comma-separated; the first is the former single owner |
+| `MESSAGE_MCP_ALLOWED_SUBJECTS` | all, optional | unset: every valid token; else allowed `sub` values, comma-separated |
+| `MESSAGE_MCP_MAX_USERS` | all | `100`; `0` for no limit |
 | `MESSAGE_MCP_DATA_KEY` | all, required on servers | `openssl rand -base64 32`, as a secret |
 | `MESSAGE_MCP_AUTH_MODE` | all | `edison-jwt` |
 | `EDISON_JWT_ISSUER` | edison-jwt | `https://demo-dashboard.sealgate.ai` |
