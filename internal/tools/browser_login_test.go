@@ -15,8 +15,9 @@ import (
 
 // testBrowser: see the browserlogin package's tests.
 func testBrowser(t *testing.T) string {
-	if os.Getenv(browserlogin.EnvBrowser) == "off" {
-		t.Skip(browserlogin.EnvBrowser + "=off")
+	switch os.Getenv(browserlogin.EnvBrowser) {
+	case "off", "none", "0":
+		t.Skip(browserlogin.EnvBrowser + " disables browser sign-in")
 	}
 	if p := os.Getenv("MESSAGE_MCP_TEST_BROWSER"); p != "" {
 		return p

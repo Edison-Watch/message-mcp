@@ -327,9 +327,16 @@ func TestCloseAllRemovesProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// CloseAll marks the process as shutting down; let later tests start.
+	t.Cleanup(func() { live.Lock(); live.closed = false; live.Unlock() })
 	CloseAll(10 * time.Second)
 	if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
 		t.Fatalf("profile %s still exists after CloseAll (stat err %v)", s.dir, err)
+	}
+	// A window launched during shutdown must not start and be left behind.
+	if s2, err := Start(context.Background(), browser, &bridgev2.LoginCookiesParams{URL: srv.URL + "/home", Hidden: true}); err == nil {
+		s2.cancel()
+		t.Fatal("Start succeeded after CloseAll")
 	}
 }
 
@@ -378,6 +385,17 @@ func TestIsSnap(t *testing.T) {
 	if !isSnap(launcher) || isSnap(plain) {
 		t.Fatalf("isSnap(launcher)=%v isSnap(plain)=%v", isSnap(launcher), isSnap(plain))
 	}
+	snapRun := filepath.Join(dir, "chromium")
+	if err := os.WriteFile(snapRun, []byte("#!/bin/sh\nexec snap run chromium \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !isSnap(snapRun) {
+		t.Fatal("isSnap missed a launcher that uses snap run")
+	}
+	t.Setenv(EnvBrowser, launcher)
+	if p, warn := fromEnv(launcher); p != "" || warn == "" {
+		t.Fatalf("fromEnv(snap) = %q, %q; want browser sign-in off with a warning", p, warn)
+	}
 }
 
 // A browser that exits before answering must make Start fail quickly, not
@@ -413,5 +431,54 @@ func TestBodyFieldKeepsLargeNumbers(t *testing.T) {
 		if got := bodyField(tc.body, "application/json", "id"); got != tc.want {
 			t.Errorf("bodyField(%s) = %q, want %q", tc.body, got, tc.want)
 		}
+	}
+}
+
+// A browser that stops reading fills the command pipe: send must end with
+// its context, not block forever.
+func TestPipeSendHonoursContext(t *testing.T) {
+	if !usePipe {
+		t.Skip("pipe transport only")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	p := newPipeTransport(w, r) // nobody reads r
+	big := make([]byte, 1<<20)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := p.send(ctx, big); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("send took %v", d)
+	}
+}
+
+func TestPipeRecvLimit(t *testing.T) {
+	if !usePipe {
+		t.Skip("pipe transport only")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPipeTransport(w, r)
+	go func() {
+		chunk := make([]byte, 1<<20)
+		for i := range chunk {
+			chunk[i] = 'a'
+		}
+		for range 70 {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	if _, err := p.recv(); err == nil {
+		t.Fatal("recv accepted a message over the limit")
 	}
 }

@@ -16,7 +16,7 @@ func TestSelectFieldListsOptions(t *testing.T) {
 	out := describeStep("linkedin", step, nil)
 	fields := out["fields"].([]map[string]any)
 	opts, ok := fields[0]["options"].([]map[string]string)
-	if !ok || len(opts) != 2 || opts[0]["value"] != "Approve in LinkedIn app" {
+	if !ok || len(opts) != 2 || opts[0]["value"] != "Approve in LinkedIn app" || opts[1]["value"] != "Use a code" {
 		t.Fatalf("options missing: %v", fields[0])
 	}
 }

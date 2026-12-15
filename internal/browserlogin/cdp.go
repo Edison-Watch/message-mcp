@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -25,25 +26,69 @@ type transport interface {
 // a NUL byte. Nothing listens on the network, so no other local user or
 // process can attach to the sign-in window.
 type pipeTransport struct {
-	mu sync.Mutex
-	w  *os.File
-	r  *bufio.Reader
-	rf *os.File
+	sem chan struct{} // one writer at a time; acquiring it honours ctx
+	w   *os.File
+	r   *bufio.Reader
+	rf  *os.File
 }
 
-func (p *pipeTransport) send(_ context.Context, msg []byte) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	_, err := p.w.Write(append(msg, 0))
-	return err
+func newPipeTransport(w, r *os.File) *pipeTransport {
+	return &pipeTransport{sem: make(chan struct{}, 1), w: w, r: bufio.NewReaderSize(r, 1<<20), rf: r}
 }
+
+// send writes one message. A browser that stops reading fills the pipe, so
+// the write ends when ctx does; the stream may then hold half a message, so
+// the transport is closed.
+func (p *pipeTransport) send(ctx context.Context, msg []byte) error {
+	select {
+	case p.sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-p.sem }()
+	done, watcher := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watcher)
+		select {
+		case <-ctx.Done():
+			_ = p.w.SetWriteDeadline(time.Unix(1, 0))
+		case <-done:
+		}
+	}()
+	_, err := p.w.Write(append(msg, 0))
+	close(done)
+	<-watcher
+	if err != nil {
+		if ctx.Err() != nil {
+			p.close()
+			return ctx.Err()
+		}
+		return err
+	}
+	_ = p.w.SetWriteDeadline(time.Time{})
+	return nil
+}
+
+// maxMessage matches the websocket transport's read limit.
+const maxMessage = 64 << 20
 
 func (p *pipeTransport) recv() ([]byte, error) {
-	b, err := p.r.ReadBytes(0)
-	if err != nil {
-		return nil, err
+	var msg []byte
+	for {
+		chunk, err := p.r.ReadSlice(0)
+		if len(msg)+len(chunk) > maxMessage {
+			p.close()
+			return nil, errors.New("browser sent a message over 64 MiB")
+		}
+		msg = append(msg, chunk...)
+		switch {
+		case err == bufio.ErrBufferFull:
+			continue
+		case err != nil:
+			return nil, err
+		}
+		return msg[:len(msg)-1], nil
 	}
-	return b[:len(b)-1], nil
 }
 
 func (p *pipeTransport) close() { _ = p.w.Close(); _ = p.rf.Close() }
@@ -95,7 +140,7 @@ func dialCDP(ctx context.Context, wsURL string, onEvent func(string, string, jso
 	if err != nil {
 		return nil, err
 	}
-	conn.SetReadLimit(64 << 20)
+	conn.SetReadLimit(maxMessage)
 	return newCDP(wsTransport{conn}, onEvent), nil
 }
 

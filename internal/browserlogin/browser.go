@@ -54,8 +54,8 @@ func fromEnv(v string) (path, warning string) {
 	}
 	if p, err := exec.LookPath(v); err == nil {
 		if isSnap(p) {
-			return p, EnvBrowser + "=" + v + " is a Snap package. Snap gives it a private /tmp, so message-mcp cannot delete its sign-in profiles; " +
-				"prefer a .deb or other non-Snap browser."
+			return "", EnvBrowser + "=" + v + " is a Snap package, so browser sign-in is off: Snap gives it a private /tmp, " +
+				"so message-mcp could not delete its sign-in profiles. Use a .deb or other non-Snap browser."
 		}
 		return p, ""
 	}
@@ -100,7 +100,7 @@ func isSnap(path string) bool {
 	head := make([]byte, 4096)
 	n, _ := io.ReadFull(f, head)
 	head = head[:n]
-	return bytes.HasPrefix(head, []byte("#!")) && bytes.Contains(head, []byte("/snap/"))
+	return bytes.HasPrefix(head, []byte("#!")) && (bytes.Contains(head, []byte("/snap/")) || bytes.Contains(head, []byte("snap run")))
 }
 
 func candidates() []string {

@@ -70,7 +70,10 @@ def main() -> None:
         print("start:", out, flush=True)
         last = out
         deadline = time.monotonic() + 16 * 60
-        while '"needs_input"' not in out and time.monotonic() < deadline:
+        # Typed input (no browser window) shows as needs_input or, for the
+        # local login form, a login_url.
+        typed = lambda o: '"needs_input"' in o or '"login_url"' in o
+        while not typed(out) and time.monotonic() < deadline:
             time.sleep(3)
             out = tool("account_login_status", {})
             if out != last:
@@ -78,7 +81,7 @@ def main() -> None:
                 last = out
             if '"complete"' in out or '"failed"' in out or "no login in progress" in out:
                 break
-        if '"needs_input"' in out:
+        if typed(out):
             print("The login fell back to typed input (no browser window). Stopping here.", flush=True)
         print("accounts:", tool("accounts_list", {}), flush=True)
     except KeyboardInterrupt:

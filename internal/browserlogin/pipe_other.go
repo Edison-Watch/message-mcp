@@ -3,7 +3,6 @@
 package browserlogin
 
 import (
-	"bufio"
 	"os"
 	"os/exec"
 )
@@ -27,5 +26,5 @@ func attachPipes(cmd *exec.Cmd) (t transport, closeChild func(), err error) {
 	}
 	cmd.ExtraFiles = []*os.File{toBrowser, fromBrowser}
 	closeChild = func() { toBrowser.Close(); fromBrowser.Close() }
-	return &pipeTransport{w: browserIn, r: bufio.NewReaderSize(browserOut, 1<<20), rf: browserOut}, closeChild, nil
+	return newPipeTransport(browserIn, browserOut), closeChild, nil
 }
