@@ -31,7 +31,7 @@ brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp
 brew install message-mcp
 ```
 
-**Lite** (no Telegram, 22 MB download instead of 30 MB): `brew install message-mcp-lite`, or add `"env": { "MESSAGE_MCP_VARIANT": "lite" }` to the npx config.
+**Lite** (no Telegram, 21 MB download instead of 30 MB): `brew install message-mcp-lite`, or add `"env": { "MESSAGE_MCP_VARIANT": "lite" }` to the npx config.
 
 Or download a binary from [Releases](https://github.com/Edison-Watch/message-mcp/releases). Build from source: [docs/BUILDING.md](docs/BUILDING.md).
 </details>
