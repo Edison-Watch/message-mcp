@@ -12,6 +12,8 @@ jobs:
   # darwin/windows builds are slow and only matter for the stdio binary.
   # Skip them when every changed file is remote-mode only (HTTP server,
   # Docker, SealGate catalog) or docs. tenant.go is shared with stdio.
+  # internal/remote is pure Go and still ends up in the native binaries,
+  # so the test job vets it for darwin and windows instead.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -50,6 +52,11 @@ jobs:
         run: |
           CGO_ENABLED=1 go vet -tags goolm ./...
           CGO_ENABLED=1 go vet -tags "goolm notelegram" ./...
+      - name: Cross-OS vet of remote mode (native builds skip remote-only changes)
+        run: |
+          for os in darwin windows; do
+            CGO_ENABLED=0 GOOS=$os GOARCH=amd64 go vet -tags goolm ./internal/remote/...
+          done
       - name: Test (fake-network end-to-end suite, race detector)
         run: CGO_ENABLED=1 go test -race -tags goolm ./...
       - name: npm launcher syntax
