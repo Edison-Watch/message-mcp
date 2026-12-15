@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"maunium.net/go/mautrix/bridgev2"
+
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 )
 
 // flowsConnector is a NetworkConnector that only lists login flows.
@@ -26,9 +28,9 @@ func (f flowsConnector) CreateLogin(context.Context, *bridgev2.User, string) (br
 }
 
 func netWithFlows(ids ...string) *Net {
-	return &Net{ID: "linkedin", Name: "LinkedIn", Note: "browser note", BrowserFlow: "cookies", PasswordFlow: "password",
-		PasswordNote: "password note",
-		Bridge:       &bridgev2.Bridge{Network: flowsConnector{ids: ids}}}
+	return &Net{ID: "linkedin", Name: "LinkedIn", Note: "browser note",
+		Prefs:  loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password", PasswordNote: "password note"},
+		Bridge: &bridgev2.Bridge{Network: flowsConnector{ids: ids}}}
 }
 
 func TestDefaultFlow(t *testing.T) {
@@ -64,9 +66,9 @@ func TestDefaultFlow(t *testing.T) {
 
 // Flows that need developer credentials (such as Slack's bot-token flow) are
 // not advertised, but still work when named.
-func TestAdvancedFlowsHidden(t *testing.T) {
+func TestHiddenFlows(t *testing.T) {
 	n := netWithFlows("token", "email", "app")
-	n.Advanced = []string{"app"}
+	n.HiddenFlows = []string{"app"}
 	got := advertisedFlows(n)
 	if len(got) != 2 {
 		t.Fatalf("got %d flows: %v", len(got), got)
@@ -75,5 +77,14 @@ func TestAdvancedFlowsHidden(t *testing.T) {
 		if f.ID == "app" {
 			t.Fatal("developer-credential flow advertised")
 		}
+	}
+}
+
+// A hidden flow is never the default, even when the connector lists it first.
+func TestHiddenFlowNotDefault(t *testing.T) {
+	n := &Net{Prefs: loginprefs.Prefs{HiddenFlows: []string{"app"}},
+		Bridge: &bridgev2.Bridge{Network: flowsConnector{ids: []string{"app", "qr"}}}}
+	if f := (&Tools{}).defaultFlow(n); f != "qr" {
+		t.Fatalf("default = %q, want qr", f)
 	}
 }

@@ -48,12 +48,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Vet (full and lite)
+      - name: Vet (full, lite and Slack) and Slack tests
         run: |
           CGO_ENABLED=1 go vet -tags goolm ./...
           CGO_ENABLED=1 go vet -tags "goolm notelegram noline" ./...
           # Slack is behind -tags slack; vet it so dependency bumps do not break it unseen.
           CGO_ENABLED=1 go vet -tags "goolm slack" ./...
+          CGO_ENABLED=1 go test -tags "goolm slack" ./internal/networks
       - name: Cross-OS vet of remote mode (native builds skip remote-only changes)
         run: |
           for os in darwin windows; do

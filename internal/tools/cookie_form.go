@@ -59,13 +59,6 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	if ls.ctx.Err() != nil {
 		return errResult("login was canceled; restart account linking")
 	}
-	if ls.net.BrowserFlow == "" {
-		// Networks without browser sign-in keep the pasted-cookie form.
-		if step.CookiesParams != nil && step.CookiesParams.JSRequired {
-			return jsonResult(map[string]string{"network": ls.net.ID, "status": "unsupported_step",
-				"next": "This login requires a provider webview. Choose another login flow."})
-		}
-	}
 	var browserErr error
 	if step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && ls.browser != "" && ls.net.BrowserFlow != "" {
 		res, ok, err := ls.browserResult(step)
@@ -74,8 +67,11 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 		}
 		browserErr = ls.capture.err
 	}
-	if ls.net.BrowserFlow != "" && !formCanSatisfy(step) {
-		next := "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+	if formBlocked(ls.net, step) {
+		next := "This login requires a provider webview. Choose another login flow."
+		if ls.net.BrowserFlow != "" {
+			next = "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+		}
 		if browserErr != nil {
 			next = "The sign-in window failed (" + browserErr.Error() + "). Restart account_login_start to try again."
 		}
@@ -249,4 +245,14 @@ func inputType(t bridgev2.LoginInputFieldType) string {
 		return "email"
 	}
 	return "password"
+}
+
+// formBlocked reports whether the manual form cannot finish step. Networks
+// with browser sign-in refuse any step a person cannot type (formCanSatisfy);
+// the others keep their earlier rule and refuse only JSRequired steps.
+func formBlocked(n *Net, step *bridgev2.LoginStep) bool {
+	if n.BrowserFlow != "" {
+		return !formCanSatisfy(step)
+	}
+	return step.CookiesParams != nil && step.CookiesParams.JSRequired
 }

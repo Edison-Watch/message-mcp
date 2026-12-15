@@ -71,8 +71,8 @@ func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallTo
 func (ls *loginSession) launch(c *browserCapture) {
 	ctx, cancel := context.WithTimeout(ls.ctx, browserLoginLifetime)
 	params := *c.step.CookiesParams
-	if ls.net.BrowserExtractJS != "" {
-		params.ExtractJS = ls.net.BrowserExtractJS
+	if ls.net.PatchCookies != nil {
+		ls.net.PatchCookies(&params)
 	}
 	sess, err := browserlogin.Start(ctx, ls.browser, &params)
 	ls.mu.Lock()

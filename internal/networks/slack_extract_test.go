@@ -1,3 +1,5 @@
+//go:build slack
+
 package networks
 
 import (
@@ -9,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	slack "go.mau.fi/mautrix-slack/pkg/connector"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
@@ -58,5 +61,20 @@ func TestSlackExtractJSPicksOpenedWorkspace(t *testing.T) {
 				t.Fatalf("auth_token = %q, want %q", values["auth_token"], tc.want)
 			}
 		})
+	}
+}
+
+// Only the token step gets slackExtractJS: the email flow's CAPTCHA step
+// keeps its own script, or the CAPTCHA would never render.
+func TestPatchSlackCookiesOnlyTokenStep(t *testing.T) {
+	token := &bridgev2.LoginCookiesParams{ExtractJS: slack.ExtractSlackTokenJS}
+	patchSlackCookies(token)
+	if token.ExtractJS != slackExtractJS {
+		t.Fatal("token step not patched")
+	}
+	captcha := &bridgev2.LoginCookiesParams{ExtractJS: "grecaptcha.render(...)"}
+	patchSlackCookies(captcha)
+	if captcha.ExtractJS != "grecaptcha.render(...)" {
+		t.Fatal("CAPTCHA step's script was replaced")
 	}
 }

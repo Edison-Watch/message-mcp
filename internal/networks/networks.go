@@ -13,6 +13,8 @@ import (
 	twitter "go.mau.fi/mautrix-twitter/pkg/connector"
 	whatsapp "go.mau.fi/mautrix-whatsapp/pkg/connector"
 	"maunium.net/go/mautrix/bridgev2"
+
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 )
 
 // Def describes one network.
@@ -27,21 +29,8 @@ type Def struct {
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
 	Note string
-	// BrowserFlow is the default flow when message-mcp can open a browser on
-	// the user's machine: a cookies step whose values are read from a window
-	// on the network's own sign-in page. Networks without it keep the pasted
-	// cookie form for cookie steps.
-	BrowserFlow string
-	// BrowserExtractJS, if set, replaces the connector's ExtractJS in the
-	// sign-in window.
-	BrowserExtractJS string
-	// PasswordFlow is the default flow otherwise (remote mode, no browser).
-	PasswordFlow string
-	// PasswordNote replaces Note when PasswordFlow is the default.
-	PasswordNote string
-	// Advanced flows need developer credentials. They still work when named
-	// explicitly, but are not advertised to agents.
-	Advanced []string
+	// Prefs are the login preferences (default flows, hidden flows).
+	loginprefs.Prefs
 }
 
 var registry = []Def{
@@ -60,17 +49,16 @@ var registry = []Def{
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
 		Note: "login with browser cookies from facebook.com or messenger.com"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
-		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
-		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
-	{ID: "slack", Name: "Slack", New: nil, // filled in by networks_slack.go when built with -tags slack
-		BrowserFlow: "token", Note: "a browser window opens on slack.com; the user signs in to their workspace as usual",
-		PasswordFlow: "email", PasswordNote: "login with the Slack email address, then the 6-character code Slack emails, then pick the workspace",
-		BrowserExtractJS: slackExtractJS, Advanced: []string{"app"}},
+		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
+		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",
+			PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"}},
+	{ID: "slack", Name: "Slack", New: nil}, // filled in, with its login preferences, by networks_slack.go when built with -tags slack
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
 		// No PasswordFlow: after the password, X runs hidden steps that need a
 		// real browser, so without one the cookies flow (pasted) is the only
 		// one that can finish.
-		BrowserFlow: "cookies", Note: "a browser window opens on x.com and the user signs in there as usual; without a browser (or in remote mode), the user pastes the ct0 and auth_token cookies from x.com into a one-use login form"},
+		Note:  "a browser window opens on x.com and the user signs in there as usual; without a browser (or in remote mode), the user pastes the ct0 and auth_token cookies from x.com into a one-use login form",
+		Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}},
 	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
 		PatchExample: lineQRLogin,
 		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
@@ -91,10 +79,15 @@ func All() []Def {
 	return out
 }
 
-func register(id string, ctor func() bridgev2.NetworkConnector) {
+// register fills in a network's constructor from a build-tagged file; opts
+// may set what only that build needs, such as its login preferences.
+func register(id string, ctor func() bridgev2.NetworkConnector, opts ...func(*Def)) {
 	for i := range registry {
 		if registry[i].ID == id {
 			registry[i].New = ctor
+			for _, o := range opts {
+				o(&registry[i])
+			}
 		}
 	}
 }
@@ -123,43 +116,3 @@ func telegramCredentials(example string) string {
 func lineQRLogin(example string) string {
 	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
 }
-
-// slackExtractJS replaces mautrix-slack's ExtractSlackTokenJS, which returns
-// the first workspace's token in localConfig_v2. Someone in several
-// workspaces under one Google account gets all of them signed in, so the
-// first may not be the one they opened. This picks the workspace in the
-// app.slack.com/client/<team> URL, then Slack's last active one, then the
-// only one, and only after 20 seconds (by the clock, since a background tab
-// throttles timers) without a match falls back to the
-// first, as the upstream script does. Like it, it clicks "use Slack in your
-// browser" on the "open the desktop app" page.
-const slackExtractJS = `
-new Promise(resolve => {
-	let clicked = false
-	const start = Date.now()
-	const timer = setInterval(() => {
-		if (/\.slack\.com$/.test(location.host) && !clicked) {
-			const link = document.querySelector(".p-ssb_redirect__body .c-link")
-			if (link) {
-				clicked = true
-				location.href = link.getAttribute("href")
-				return
-			}
-		}
-		let cfg
-		try { cfg = JSON.parse(localStorage.localConfig_v2 || "null") } catch (e) { return }
-		const teams = cfg && cfg.teams
-		if (!teams) return
-		const ok = t => t && typeof t.token === "string" && t.token.startsWith("xoxc-")
-		const m = location.pathname.match(/^\/client\/([A-Z0-9]+)/)
-		let team = (m && teams[m[1]]) || (cfg.lastActiveTeamId && teams[cfg.lastActiveTeamId])
-		if (!ok(team)) {
-			const all = Object.values(teams).filter(ok)
-			if (all.length === 1 || (all.length > 0 && Date.now() - start >= 20000)) team = all[0]
-		}
-		if (!ok(team)) return
-		clearInterval(timer)
-		resolve({ auth_token: team.token })
-	}, 1000)
-})
-`

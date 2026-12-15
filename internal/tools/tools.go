@@ -30,6 +30,7 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 	"github.com/Edison-Watch/message-mcp/internal/mcpbridge"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 )
@@ -44,12 +45,9 @@ type Net struct {
 	ID   string
 	Name string
 	Note string
-	// See networks.Def.
-	BrowserFlow, PasswordFlow, PasswordNote string
-	BrowserExtractJS                        string
-	Advanced                                []string
-	Bridge                                  *bridgev2.Bridge
-	MC                                      *mcpbridge.Connector
+	loginprefs.Prefs
+	Bridge *bridgev2.Bridge
+	MC     *mcpbridge.Connector
 }
 
 type Tools struct {
@@ -76,7 +74,8 @@ func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
 // defaultFlow picks the login flow with the least work for the user: a browser
 // window on the network's own site when we can open one, else a password or
 // email-code flow, else the browser flow (its cookies form can be pasted
-// without a browser), else the connector's first flow.
+// without a browser; this also keeps X off its password flow if upstream ever
+// lists that first), else the connector's first advertised flow.
 func (t *Tools) defaultFlow(n *Net) string {
 	if t.browser != "" && n.BrowserFlow != "" {
 		return n.BrowserFlow
@@ -87,17 +86,17 @@ func (t *Tools) defaultFlow(n *Net) string {
 	if n.BrowserFlow != "" {
 		return n.BrowserFlow
 	}
-	if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
+	if flows := advertisedFlows(n); len(flows) > 0 {
 		return flows[0].ID
 	}
 	return ""
 }
 
-// advertisedFlows hides flows that need developer credentials (bot tokens).
+// advertisedFlows leaves out HiddenFlows (they need developer credentials).
 func advertisedFlows(n *Net) []bridgev2.LoginFlow {
 	var out []bridgev2.LoginFlow
 	for _, f := range n.Bridge.Network.GetLoginFlows() {
-		if !slices.Contains(n.Advanced, f.ID) {
+		if !slices.Contains(n.HiddenFlows, f.ID) {
 			out = append(out, f)
 		}
 	}
