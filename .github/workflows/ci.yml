@@ -11,7 +11,7 @@ permissions:
 jobs:
   # darwin/windows builds are slow and only matter for the stdio binary.
   # Skip them when every changed file is remote-mode only (HTTP server,
-  # tenants, Docker, SealGate catalog) or docs.
+  # Docker, SealGate catalog) or docs. tenant.go is shared with stdio.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -25,8 +25,8 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
-          remote_only='^(internal/remote/|cmd/message-mcp/tenant[^/]*\.go$|Dockerfile$|\.dockerignore$|sealgate/|docs/|test/e2e/|[^/]*\.md$|LICENSE$)'
-          if ! files=$(git diff --name-only "$BASE...$HEAD" 2>/dev/null); then
+          remote_only='^(internal/remote/|Dockerfile$|\.dockerignore$|sealgate/|docs/|test/e2e/|[^/]*\.md$|LICENSE$)'
+          if ! files=$(git diff --no-renames --name-only "$BASE...$HEAD" 2>/dev/null); then
             echo "Could not diff $BASE...$HEAD; building every platform"
             echo native=true >> "$GITHUB_OUTPUT"; exit 0
           fi
