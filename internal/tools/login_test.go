@@ -162,6 +162,17 @@ func TestWebviewRequired(t *testing.T) {
 	}
 }
 
+// Networks without browser sign-in (here Instagram) refuse a JSRequired step
+// too, with their own message, and open no form.
+func TestWebviewRequiredWithoutBrowserFlow(t *testing.T) {
+	ls := &loginSession{ctx: t.Context(), net: &Net{ID: "instagram"},
+		step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeCookies, CookiesParams: &bridgev2.LoginCookiesParams{JSRequired: true}}}
+	d := formStatus(t, ls)
+	if d["status"] != "unsupported_step" || d["login_url"] != nil || ls.form != nil || !strings.Contains(d["next"].(string), "webview") {
+		t.Fatalf("expected unsupported_step without a form: %v", d)
+	}
+}
+
 type blockingCookieLogin struct {
 	bridgev2.LoginProcess
 	entered   chan context.Context

@@ -77,13 +77,14 @@ func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
 // without a browser; this also keeps X off its password flow if upstream ever
 // lists that first), else the connector's first advertised flow.
 func (t *Tools) defaultFlow(n *Net) string {
-	if t.browser != "" && n.BrowserFlow != "" {
+	usable := func(id string) bool { return id != "" && !slices.Contains(n.HiddenFlows, id) }
+	if t.browser != "" && usable(n.BrowserFlow) {
 		return n.BrowserFlow
 	}
-	if n.PasswordFlow != "" {
+	if usable(n.PasswordFlow) {
 		return n.PasswordFlow
 	}
-	if n.BrowserFlow != "" {
+	if usable(n.BrowserFlow) {
 		return n.BrowserFlow
 	}
 	if flows := advertisedFlows(n); len(flows) > 0 {

@@ -42,8 +42,9 @@ new Promise(resolve => {
 	let clicked = false
 	const start = Date.now()
 	const timer = setInterval(() => {
-		if (/\.slack\.com$/.test(location.host) && !clicked) {
-			const link = document.querySelector(".p-ssb_redirect__body .c-link")
+		if (/(^|\.)slack\.com$/.test(location.hostname) && !clicked) {
+			const link = document.querySelector('[data-qa="ssb_redirect_open_in_browser"]') ||
+				document.querySelector(".p-ssb_redirect__body .c-link")
 			if (link) {
 				clicked = true
 				location.href = link.getAttribute("href")

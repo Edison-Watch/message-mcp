@@ -87,4 +87,9 @@ func TestHiddenFlowNotDefault(t *testing.T) {
 	if f := (&Tools{}).defaultFlow(n); f != "qr" {
 		t.Fatalf("default = %q, want qr", f)
 	}
+	// Nor when it is also named as the password or browser flow.
+	n.PasswordFlow, n.BrowserFlow = "app", "app"
+	if f := (&Tools{browser: "/usr/bin/chrome"}).defaultFlow(n); f != "qr" {
+		t.Fatalf("hidden preferred flow: default = %q, want qr", f)
+	}
 }
