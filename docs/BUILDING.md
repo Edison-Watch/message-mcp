@@ -4,19 +4,35 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack, X | 86 MB | 27 MB |
+| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X | 86 MB | 27 MB |
 | **lite** | `goolm notelegram` | the same without Telegram | 52 MB | 19 MB |
 | + Signal | add `signal` | adds Signal | +39 MB | |
+| + Slack | add `slack` | adds Slack (not yet working, see [Slack](#slack)) | about +2 MB | |
 
 Telegram is 35% of the full binary: its whole API schema is generated Go code.
 
-## Default build (8 networks, no Signal)
+## Default build (7 networks, no Signal or Slack)
 
 Needs Go (the toolchain line in go.mod fetches Go 1.27.2 automatically) and a C compiler (SQLite).
 
 ```bash
 CGO_ENABLED=1 go build -tags goolm -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
+
+## Slack
+
+Slack is out of the default build since 2026-12-15. The code is kept; build with `-tags slack`
+(for example `-tags "goolm slack"`) to try it. Where it stands after live tests on macOS with
+Google sign-in:
+
+- Works: the window opens on slack.com, the sign-in finishing in a second tab is followed,
+  "use Slack in your browser" is clicked automatically, both values are captured (the `d`
+  cookie is URL-decoded), and the window and its profile are cleaned up.
+- Not working: Slack rejected the captured session when message-mcp verified it. The reason
+  was hidden at the time; it is now logged and shown in the failed status. message-mcp also
+  now picks the workspace in the `app.slack.com/client/<team>` URL, in case the user is in
+  several workspaces, but that has not been live-tested.
+- The email-code flow (`email`) has not been live-tested either.
 
 ## With Signal
 

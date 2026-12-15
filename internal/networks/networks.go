@@ -9,7 +9,6 @@ import (
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
 	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
-	slack "go.mau.fi/mautrix-slack/pkg/connector"
 	twitter "go.mau.fi/mautrix-twitter/pkg/connector"
 	whatsapp "go.mau.fi/mautrix-whatsapp/pkg/connector"
 	"maunium.net/go/mautrix/bridgev2"
@@ -64,7 +63,7 @@ var registry = []Def{
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
-	{ID: "slack", Name: "Slack", New: func() bridgev2.NetworkConnector { return &slack.SlackConnector{} },
+	{ID: "slack", Name: "Slack", New: nil, // filled in by networks_slack.go when built with -tags slack
 		BrowserFlow: "token", Note: "a browser window opens on slack.com; the user signs in to their workspace as usual",
 		PasswordFlow: "email", PasswordNote: "login with the Slack email address, then the 6-character code Slack emails, then pick the workspace",
 		BrowserExtractJS: slackExtractJS, Advanced: []string{"app"}},
