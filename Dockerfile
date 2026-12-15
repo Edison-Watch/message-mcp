@@ -1,12 +1,14 @@
-# message-mcp remote server. Build arg VARIANT=full|lite (lite = no Telegram).
+# message-mcp remote server. Build arg VARIANT=full|lite (lite = no Telegram, no LINE).
 FROM golang:1.27-bookworm AS build
 ARG VARIANT=full
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
+# go.mod replaces github.com/u2takey/ffmpeg-go with this local copy.
+COPY third_party ./third_party
 RUN go mod download
 COPY . .
-RUN tags="goolm"; [ "$VARIANT" = lite ] && tags="goolm notelegram"; \
+RUN tags="goolm"; [ "$VARIANT" = lite ] && tags="goolm notelegram noline"; \
     CGO_ENABLED=1 go build -tags "$tags" -trimpath -ldflags "-s -w -X main.version=$VERSION" \
       -o /out/message-mcp ./cmd/message-mcp
 

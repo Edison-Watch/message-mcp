@@ -4,11 +4,11 @@
 
 | Build | Tags | Networks | Size (linux/amd64) | Download |
 |---|---|---|---|---|
-| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack, X, LINE | 96 MB | 30 MB |
-| **lite** | `goolm notelegram` | the same without Telegram | 62 MB | 21 MB |
+| **full** (default) | `goolm` | WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, Slack, X, LINE | 91 MB | 29 MB |
+| **lite** | `goolm notelegram noline` | the same without Telegram and LINE | 53 MB | 19 MB |
 | + Signal | add `signal` | adds Signal | +39 MB | |
 
-Telegram is 35% of the full binary: its whole API schema is generated Go code.
+Telegram is about 35% of the full binary: its whole API schema is generated Go code. LINE is most of the rest of the gap: a pure-Go port of its Letter Sealing encryption module. LINE makes video thumbnails with the `ffmpeg` command when it is installed; `third_party/ffmpeg-go` stands in for the upstream wrapper, which pulled in the AWS SDK.
 
 ## Default build (9 networks, no Signal)
 
@@ -38,7 +38,7 @@ Then build with the `signal` tag, pointing the linker at the library:
 CGO_ENABLED=1 CGO_LDFLAGS="-L/path/to/libsignal/target/release" go build -tags "goolm signal" -trimpath -ldflags="-s -w" -o message-mcp ./cmd/message-mcp
 ```
 
-Sizes today: 96 MB full, 62 MB lite, about 135 MB full with Signal (Signal size estimated, not measured since LINE was added).
+Sizes today: 91 MB full, 53 MB lite, about 135 MB full with Signal (Signal size estimated, not measured since LINE was added).
 
 ## Telegram API credentials
 
