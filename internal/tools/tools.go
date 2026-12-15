@@ -191,7 +191,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 	s.AddTool(mcp.NewTool("account_login_start",
 		mcp.WithDescription("Start linking an account. Returns the first login step. Networks:\n"+strings.Join(netLines, "\n")),
 		mcp.WithString("network", mcp.Required(), mcp.Description("Network ID: "+strings.Join(t.netIDs(), ", "))),
-		mcp.WithString("flow", mcp.Description("Login flow ID. Leave empty: the default is the easiest for the user. Never ask the user for tokens or cookies.")),
+		mcp.WithString("flow", mcp.Description("Login flow ID. Leave empty for the network's default flow, shown in networks_list.")),
 	), t.loginStart)
 	s.AddTool(mcp.NewTool("account_login_submit",
 		mcp.WithDescription("Submit fields for a user-input login step. Enter cookies, passwords, verification codes and tokens only in the local login form."),

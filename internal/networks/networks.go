@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 
-	line "github.com/beeper/line/pkg/connector"
 	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
@@ -57,12 +56,9 @@ var registry = []Def{
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
-		BrowserFlow: "instagram", Note: "a browser window opens on instagram.com; the user signs in there as usual",
-		PasswordFlow: "instagram-password", PasswordNote: "login with Instagram username and password (entered in a one-use login form), then any code Instagram sends"},
+		Note: "login with browser cookies from instagram.com"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
-		BrowserFlow: "facebook", Note: "a browser window opens on facebook.com; the user signs in there as usual",
-		PasswordFlow: "messenger-lite", PasswordNote: "login with Facebook email or phone and password (entered in a one-use login form), then approve on another device or enter the code Facebook sends",
-		Advanced: []string{"messenger"}},
+		Note: "login with browser cookies from facebook.com or messenger.com"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
@@ -73,7 +69,7 @@ var registry = []Def{
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
 		BrowserFlow: "cookies", Note: "a browser window opens on x.com; the user signs in there as usual",
 		PasswordFlow: "password", PasswordNote: "login with X username, email or phone and password (entered in a one-use login form), then any code X sends"},
-	{ID: "line", Name: "LINE", New: func() bridgev2.NetworkConnector { return &line.LineConnector{} },
+	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
 		PatchExample: lineQRLogin,
 		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }

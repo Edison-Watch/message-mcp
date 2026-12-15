@@ -52,17 +52,17 @@ func TestDefaultFlow(t *testing.T) {
 	}
 }
 
-// Flows that need developer credentials (Messenger's raw-cookie flow, Slack's
-// bot token) are not advertised, but still work when named.
+// Flows that need developer credentials (such as Slack's bot-token flow) are
+// not advertised, but still work when named.
 func TestAdvancedFlowsHidden(t *testing.T) {
-	n := netWithFlows("facebook", "messenger-lite", "messenger")
-	n.Advanced = []string{"messenger"}
+	n := netWithFlows("token", "email", "app")
+	n.Advanced = []string{"app"}
 	got := advertisedFlows(n)
 	if len(got) != 2 {
 		t.Fatalf("got %d flows: %v", len(got), got)
 	}
 	for _, f := range got {
-		if f.ID == "messenger" {
+		if f.ID == "app" {
 			t.Fatal("developer-credential flow advertised")
 		}
 	}

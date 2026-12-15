@@ -97,7 +97,7 @@ In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC
 ## Railway
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
-   to leave out Telegram).
+   to leave out Telegram and LINE).
 2. Attach a **volume** at `/data` (every user's sessions, messages and audit log live there).
 3. Set the variables above (`MESSAGE_MCP_DATA_KEY` as a secret).
 4. Generate a domain; set `MESSAGE_MCP_PUBLIC_URL` to it.
@@ -118,4 +118,4 @@ Each client opens your provider's login page once, then calls the tools with the
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
 - Password, code and explicitly named cookie logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
-- The server cannot open a browser on the user's machine, so Messenger, Instagram, LinkedIn and X default to their password or email-code flows here instead of browser sign-in.
+- The server cannot open a browser on the user's machine, so LinkedIn and X default to their password flows here instead of browser sign-in.
