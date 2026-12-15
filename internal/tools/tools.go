@@ -75,13 +75,17 @@ func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
 
 // defaultFlow picks the login flow with the least work for the user: a browser
 // window on the network's own site when we can open one, else a password or
-// email-code flow, else the connector's first flow.
+// email-code flow, else the browser flow (its cookies form can be pasted
+// without a browser), else the connector's first flow.
 func (t *Tools) defaultFlow(n *Net) string {
 	if t.browser != "" && n.BrowserFlow != "" {
 		return n.BrowserFlow
 	}
 	if n.PasswordFlow != "" {
 		return n.PasswordFlow
+	}
+	if n.BrowserFlow != "" {
+		return n.BrowserFlow
 	}
 	if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
 		return flows[0].ID

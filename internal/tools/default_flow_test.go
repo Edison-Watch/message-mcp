@@ -46,6 +46,16 @@ func TestDefaultFlow(t *testing.T) {
 	if f := remote.defaultFlow(n); f != "password" {
 		t.Fatalf("remote mode must not use the browser flow: %q", f)
 	}
+	// With no password flow (X), the browser flow stays the default without
+	// a browser, even when the connector lists another flow first.
+	x := netWithFlows("password", "cookies")
+	x.PasswordFlow = ""
+	if f := noBrowser.defaultFlow(x); f != "cookies" {
+		t.Fatalf("no browser, no password flow: %q", f)
+	}
+	if f := remote.defaultFlow(x); f != "cookies" {
+		t.Fatalf("remote, no password flow: %q", f)
+	}
 	plain := &Net{Bridge: &bridgev2.Bridge{Network: flowsConnector{ids: []string{"qr", "phone"}}}}
 	if f := local.defaultFlow(plain); f != "qr" {
 		t.Fatalf("networks without preferences keep their first flow: %q", f)
