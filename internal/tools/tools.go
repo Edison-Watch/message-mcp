@@ -44,7 +44,15 @@ type Net struct {
 	Note   string
 	Bridge *bridgev2.Bridge
 	MC     *mcpbridge.Connector
+	// ConfigProblem, when set, is why no login on this network can work
+	// (e.g. missing API credentials). Logins fail fast with it.
+	ConfigProblem string
 }
+
+// LoginStartTimeout bounds the first login step, so a connector that never
+// answers returns an error before MCP clients give up (often after 60s).
+// A variable only so tests can shorten it.
+var LoginStartTimeout = 40 * time.Second
 
 type Tools struct {
 	nets      []*Net
@@ -247,6 +255,9 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if n == nil {
 		return errResult("unknown network; choose one of: %s", strings.Join(t.netIDs(), ", "))
 	}
+	if n.ConfigProblem != "" {
+		return errResult("%s", n.ConfigProblem)
+	}
 	flow := req.GetString("flow", "")
 	if flow == "" {
 		if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
@@ -271,10 +282,33 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost}
 	ls := t.login
 	t.mu.Unlock()
-	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {
-		return errResult("could not start %s login: %v", n.ID, err)
+	started := make(chan error, 1)
+	go func() {
+		started <- ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) })
+	}()
+	select {
+	case err := <-started:
+		if err != nil {
+			return errResult("could not start %s login: %v%s", n.ID, err, loginErrorHint(err))
+		}
+	case <-time.After(LoginStartTimeout):
+		t.mu.Lock()
+		if t.login == ls {
+			t.login = nil
+		}
+		t.mu.Unlock()
+		go ls.stop()
+		return errResult("could not start %s login: %s did not answer within %s; try again later, or check the server log", n.ID, n.Name, LoginStartTimeout)
 	}
 	return ls.result(t.exportDir)
+}
+
+// loginErrorHint turns known network error codes into a next step.
+func loginErrorHint(err error) string {
+	if err != nil && strings.Contains(err.Error(), "API_ID_INVALID") {
+		return " (Telegram rejected the server's API app: MESSAGE_MCP_TELEGRAM_API_ID and MESSAGE_MCP_TELEGRAM_API_HASH must be the pair shown at https://my.telegram.org under API development tools)"
+	}
+	return ""
 }
 
 func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -290,7 +324,7 @@ func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 		values[k] = fmt.Sprint(v)
 	}
 	if err := ls.submit(values); err != nil {
-		return errResult("login step failed: %v", err)
+		return errResult("login step failed: %v%s", err, loginErrorHint(err))
 	}
 	return ls.result(t.exportDir)
 }

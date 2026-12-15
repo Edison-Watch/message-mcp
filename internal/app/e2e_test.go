@@ -499,3 +499,44 @@ func TestSealGateCatalogMatchesRemoteTools(t *testing.T) {
 		t.Fatalf("catalog id/auth: %q %q (id must equal the default EDISON_JWT_AUDIENCE)", entry.ID, entry.Auth)
 	}
 }
+
+// A network that never answers must not hold account_login_start past the
+// MCP client's own timeout; the stalled login is cancelled.
+func TestLoginStartGivesUpOnSilentNetwork(t *testing.T) {
+	old := tools.LoginStartTimeout
+	tools.LoginStartTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { tools.LoginStartTimeout = old })
+	h := setup(t, policy.DefaultConfig())
+	cancelled := make(chan struct{})
+	h.fakes["alpha"].LoginStartHook = func(ctx context.Context) error {
+		<-ctx.Done()
+		close(cancelled)
+		return ctx.Err()
+	}
+	start := time.Now()
+	text, isErr := h.call("account_login_start", map[string]any{"network": "alpha"})
+	if !isErr || !strings.Contains(text, "did not answer") || time.Since(start) > 5*time.Second {
+		t.Fatalf("want a prompt timeout error, got %v %q after %s", isErr, text, time.Since(start))
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled login was not cancelled")
+	}
+	if text, _ := h.call("account_login_status", nil); !strings.Contains(text, "not_started") {
+		t.Errorf("timed-out login still reported: %q", text)
+	}
+	// The next attempt works normally.
+	h.fakes["alpha"].LoginStartHook = nil
+	h.link("alpha", "me-alpha")
+}
+
+// A network with a known setup problem fails fast with the reason.
+func TestLoginStartReportsConfigProblem(t *testing.T) {
+	h := setup(t, policy.DefaultConfig())
+	h.nets["alpha"].ConfigProblem = "Alpha is not configured: ALPHA_KEY is not set"
+	text, isErr := h.call("account_login_start", map[string]any{"network": "alpha"})
+	if !isErr || !strings.Contains(text, "ALPHA_KEY is not set") {
+		t.Fatalf("want the config problem, got %v %q", isErr, text)
+	}
+}

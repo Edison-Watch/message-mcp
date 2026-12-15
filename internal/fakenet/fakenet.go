@@ -34,6 +34,9 @@ type Sent struct {
 type Connector struct {
 	ID, Name string
 	Br       *bridgev2.Bridge
+	// LoginStartHook, when set, runs at the start of every login, e.g. to
+	// simulate a network that never answers.
+	LoginStartHook func(context.Context) error
 
 	mu    sync.Mutex
 	sent  []Sent
@@ -137,7 +140,12 @@ type Login struct {
 	user *bridgev2.User
 }
 
-func (l *Login) Start(context.Context) (*bridgev2.LoginStep, error) {
+func (l *Login) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
+	if l.c.LoginStartHook != nil {
+		if err := l.c.LoginStartHook(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return &bridgev2.LoginStep{
 		Type: bridgev2.LoginStepTypeUserInput, StepID: "fake.username",
 		UserInputParams: &bridgev2.LoginUserInputParams{Fields: []bridgev2.LoginInputDataField{
