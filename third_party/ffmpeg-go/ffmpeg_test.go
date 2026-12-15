@@ -50,3 +50,21 @@ func TestRunMakesThumbnail(t *testing.T) {
 		t.Fatalf("expected the cause in the error, got %v", err)
 	}
 }
+
+func TestTailKeepsLastBytes(t *testing.T) {
+	w := &tail{max: 8}
+	for _, s := range []string{"abc", "defgh", "ij", "0123456789XY"} {
+		if n, err := w.Write([]byte(s)); n != len(s) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v", s, n, err)
+		}
+	}
+	if got := w.String(); got != "456789XY" {
+		t.Fatalf("got %q", got)
+	}
+	w = &tail{max: 8}
+	w.Write([]byte("abcdef"))
+	w.Write([]byte("ghij"))
+	if got := w.String(); got != "cdefghij" {
+		t.Fatalf("got %q", got)
+	}
+}

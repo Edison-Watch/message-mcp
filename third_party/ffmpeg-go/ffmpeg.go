@@ -7,7 +7,6 @@
 package ffmpeg
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -88,10 +87,10 @@ func (s *Stream) GetArgs() []string {
 func (s *Stream) Run() error {
 	cmd := exec.Command("ffmpeg", s.GetArgs()...)
 	// Keep stderr for the error detail; without Silent, also show it.
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	stderr := &tail{max: 64 << 10}
+	cmd.Stderr = stderr
 	if !s.silent {
-		cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
+		cmd.Stderr = io.MultiWriter(os.Stderr, stderr)
 	}
 	if err := cmd.Run(); err != nil {
 		if detail := errorDetail(stderr.String()); detail != "" {
@@ -139,3 +138,25 @@ func sortedPairs(k KwArgs) [][2]string {
 	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
 	return out
 }
+
+// tail keeps only the last max bytes written, so a stream of repeated
+// diagnostics cannot grow memory without bound.
+type tail struct {
+	buf []byte
+	max int
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= t.max {
+		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
+		return n, nil
+	}
+	if over := len(t.buf) + len(p) - t.max; over > 0 {
+		t.buf = append(t.buf[:0], t.buf[over:]...)
+	}
+	t.buf = append(t.buf, p...)
+	return n, nil
+}
+
+func (t *tail) String() string { return string(t.buf) }

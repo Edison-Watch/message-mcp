@@ -77,7 +77,8 @@ jobs:
             fi
             echo "$out"
             # One command per check: bash -e ignores a failure before && and
-            # any command negated with !, so those forms never failed the job.
+            # any command negated with !, so a lite check written with ! could
+            # never fail the job.
             if [ "$prefix" = message-mcp ]; then
               grep -q '^  telegram[[:space:]]' <<<"$out"
               grep -q '^  line[[:space:]]' <<<"$out"
