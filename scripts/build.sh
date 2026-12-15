@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build one release binary and package it.
 #   scripts/build.sh <goos> <goarch> <version> [outdir] [full|lite]
-# "lite" leaves out Telegram (-tags notelegram): ~52 MB instead of ~86 MB.
+# "lite" leaves out Telegram (-tags notelegram): ~62 MB instead of ~96 MB.
 # Needs a C compiler for the target (cgo: SQLite). On macOS, amd64 is built
 # on arm64 runners with CC="clang -arch x86_64".
 set -euo pipefail

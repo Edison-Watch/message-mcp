@@ -4,7 +4,9 @@ package networks
 import (
 	"os"
 	"regexp"
+	"strings"
 
+	line "github.com/beeper/line/pkg/connector"
 	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
@@ -50,6 +52,9 @@ var registry = []Def{
 		Note: "login with browser cookies and token from your Slack workspace"},
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
 		Note: "login with browser cookies from x.com"},
+	{ID: "line", Name: "LINE", New: func() bridgev2.NetworkConnector { return &line.LineConnector{} },
+		PatchExample: lineQRLogin,
+		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }
 
 // All returns the networks available in this build, in display order.
@@ -91,4 +96,11 @@ func telegramCredentials(example string) string {
 		example = reAPIHash.ReplaceAllString(example, "api_hash: "+v)
 	}
 	return example
+}
+
+// lineQRLogin turns on the LINE QR flow. The bridge hides it by default
+// because Beeper's clients prefer email login; for an agent, scanning a QR
+// code avoids typing the LINE password at all.
+func lineQRLogin(example string) string {
+	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
 }

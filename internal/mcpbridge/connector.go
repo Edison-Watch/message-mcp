@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -44,8 +45,9 @@ type Connector struct {
 }
 
 var (
-	_ bridgev2.MatrixConnector = (*Connector)(nil)
-	_ bridgev2.MatrixAPI       = (*Intent)(nil)
+	_ bridgev2.MatrixConnector           = (*Connector)(nil)
+	_ bridgev2.MatrixConnectorWithServer = (*Connector)(nil)
+	_ bridgev2.MatrixAPI                 = (*Intent)(nil)
 )
 
 func New(store *Store, server, mediaDir string, log zerolog.Logger) *Connector {
@@ -77,6 +79,13 @@ func (c *Connector) GetCapabilities() *bridgev2.MatrixCapabilities {
 }
 
 func (c *Connector) ServerName() string { return c.Server }
+
+// GetPublicAddress and GetRouter make Connector a MatrixConnectorWithServer.
+// The LINE connector refuses to start without that interface but never calls
+// either method. No HTTP server runs, so there is no address and the router
+// is never served.
+func (c *Connector) GetPublicAddress() string  { return "" }
+func (c *Connector) GetRouter() *http.ServeMux { return http.NewServeMux() }
 
 func (c *Connector) ParseGhostMXID(userID id.UserID) (networkid.UserID, bool) {
 	local, server, err := userID.Parse()
