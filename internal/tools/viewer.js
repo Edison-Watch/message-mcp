@@ -11,10 +11,12 @@
 
   async function frames() {
     for (;;) {
-      let r;
+      let r, blob;
       try {
         r = await fetch(base + "/frame?after=" + seq, { cache: "no-store" });
+        if (r.status === 200) blob = await r.blob();
       } catch {
+        // A dropped connection, before or during the body: ask again.
         await wait(1000);
         continue;
       }
@@ -24,8 +26,9 @@
         location.reload();
         return;
       }
+      // Only now, so a frame whose body failed is asked for again.
       seq = Number(r.headers.get("X-Frame")) || seq;
-      const url = URL.createObjectURL(await r.blob());
+      const url = URL.createObjectURL(blob);
       const old = img.src;
       img.src = url;
       if (old.startsWith("blob:")) URL.revokeObjectURL(old);
