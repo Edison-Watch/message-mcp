@@ -3,6 +3,7 @@ package browserlogin
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"mime"
 	"mime/multipart"
 	"net/url"
@@ -148,7 +149,8 @@ func bodyField(body, contentType, name string) string {
 		dec := json.NewDecoder(strings.NewReader(trimmed))
 		dec.UseNumber()
 		var m map[string]any
-		if dec.Decode(&m) == nil {
+		// The body must be exactly one object: nothing may follow it.
+		if dec.Decode(&m) == nil && dec.Decode(new(json.RawMessage)) == io.EOF {
 			return scalar(m[name])
 		}
 	}

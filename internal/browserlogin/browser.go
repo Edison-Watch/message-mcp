@@ -133,6 +133,7 @@ func candidates() []string {
 				filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`),
 				filepath.Join(base, `BraveSoftware\Brave-Browser\Application\brave.exe`),
 				filepath.Join(base, `Chromium\Application\chrome.exe`),
+				filepath.Join(base, `Vivaldi\Application\vivaldi.exe`),
 			)
 		}
 		return out

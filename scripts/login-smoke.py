@@ -33,7 +33,8 @@ def main() -> None:
     os.mkdir(tmp_dir, 0o700)
     proc = subprocess.Popen(
         [binary, "-networks", network, "-data-dir", data_dir],
-        env={**os.environ, "TMPDIR": tmp_dir},
+        # TMPDIR on macOS and Linux; TMP and TEMP on Windows.
+        env={**os.environ, "TMPDIR": tmp_dir, "TMP": tmp_dir, "TEMP": tmp_dir},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,

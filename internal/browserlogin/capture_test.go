@@ -427,6 +427,9 @@ func TestBodyFieldKeepsLargeNumbers(t *testing.T) {
 		{`{"id": 123456789}`, "123456789"},
 		{`{"id": "abc"}`, "abc"},
 		{`{"id": null}`, ""},
+		{`{"id": "a"}garbage`, ""},
+		{`{"id": "a"} {"id": "b"}`, ""},
+		{"{\"id\": \"a\"}\n", "a"},
 	} {
 		if got := bodyField(tc.body, "application/json", "id"); got != tc.want {
 			t.Errorf("bodyField(%s) = %q, want %q", tc.body, got, tc.want)
