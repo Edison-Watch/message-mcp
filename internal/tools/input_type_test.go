@@ -23,3 +23,17 @@ func TestInputType(t *testing.T) {
 		}
 	}
 }
+
+// Messenger's secure storage PIN is a password field; the browser must not
+// fill the saved account password into it.
+func TestPINFieldIsNotThePassword(t *testing.T) {
+	pin := fieldFor(bridgev2.LoginInputDataField{Type: bridgev2.LoginInputFieldTypePassword, ID: "pin",
+		Optional: true, Pattern: `^[0-9]{6}$`, MinLength: 6, MaxLength: 6})
+	if pin.Type != "password" || pin.Autocomplete != "off" || pin.InputMode != "numeric" || pin.Required {
+		t.Fatalf("PIN field: %+v", pin)
+	}
+	pw := fieldFor(bridgev2.LoginInputDataField{Type: bridgev2.LoginInputFieldTypePassword, ID: "password"})
+	if pw.Autocomplete != "current-password" {
+		t.Fatalf("password field: %+v", pw)
+	}
+}

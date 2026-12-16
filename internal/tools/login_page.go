@@ -671,6 +671,14 @@ func fieldFor(f bridgev2.LoginInputDataField) fieldView {
 		// No declared type: masked (inputType), and never prefilled.
 		secret = fv.Type == "password"
 	}
+	if f.Type == bridgev2.LoginInputFieldTypePassword && f.MaxLength > 0 && f.MaxLength <= 8 {
+		// A short PIN (Messenger's secure storage PIN), not the account
+		// password: the browser must not fill in a saved password here.
+		fv.Autocomplete = "off"
+		if strings.Contains(f.Pattern, "[0-9]") || strings.Contains(f.Pattern, `\d`) {
+			fv.InputMode = "numeric"
+		}
+	}
 	if !secret {
 		fv.Value = f.DefaultValue
 	}
