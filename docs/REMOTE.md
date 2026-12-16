@@ -67,6 +67,7 @@ once with the variable unchanged, then remove it to open the server to everyone.
 | `MESSAGE_MCP_SENDING` | all | `off` disables all sends |
 | `MESSAGE_MCP_CHROME` | all | unset: find Chromium/Chrome; a path to use that browser; `off` disables the server's browser |
 | `MESSAGE_MCP_CHROME_USER` | all, as root | `chrome`, else `nobody`: the unprivileged user the server's browser runs as |
+| `MESSAGE_MCP_EGRESS_CHECK` | all | unset: log the public IPv4 address and its country (from Cloudflare's `/cdn-cgi/trace`) at start and when it changes, checked hourly; `off` disables. Networks place sign-ins by this address, so it explains "login from <country>" alerts |
 
 The `EDISON_*` names and values match the fleet servers' `wrangler.jsonc`.
 
