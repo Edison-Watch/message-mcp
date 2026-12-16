@@ -201,6 +201,8 @@ func run(dataDir, only, httpAddr string) error {
 	users := newTenants(ctx, dataDir, opts, maxUsers, log)
 	defer users.stopAll()
 	users.resume(remoteCfg.Subjects)
+	// Hosted only: log the address networks see our sign-ins come from.
+	go remote.LogEgress(ctx, log, remote.EgressTraceURL, time.Hour)
 	log.Info().Str("addr", httpAddr).Str("public_url", remoteCfg.PublicURL).Str("auth", remoteCfg.Mode).
 		Str("issuer", remoteCfg.Issuer).Str("audience", remoteCfg.Audience).
 		Int("allowlist", len(remoteCfg.Subjects)).Int("max_users", maxUsers).Msg("Serving MCP over Streamable HTTP")
