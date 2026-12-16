@@ -57,6 +57,8 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 	// only appear once a new message arrives.
 	cfg.Backfill.Enabled = true
 	cfg.Backfill.MaxInitialMessages = 50
+	// Only the backfills the connector asks for (the queue itself stays off).
+	cfg.Backfill.Queue.Manual = def.ManualBackfill
 	cfg.Bridge.Backfill = cfg.Backfill
 	all := &bridgeconfig.Permissions{SendEvents: true, Commands: true, Login: true, Admin: true}
 	cfg.Bridge.Permissions = bridgeconfig.PermissionConfig{"*": all}
