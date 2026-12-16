@@ -39,6 +39,17 @@ func TestLookupEgressParsesTrace(t *testing.T) {
 	}
 }
 
+func TestLookupEgressUnknownCountry(t *testing.T) {
+	srv, _ := traceServer(t, func(int64) (int, string) { return 200, "ip=203.0.113.7\n" })
+	got, err := LookupEgress(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (EgressInfo{IP: "203.0.113.7", Country: "unknown"}); got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
 func TestLookupEgressRejectsBadAnswers(t *testing.T) {
 	for name, resp := range map[string]struct {
 		code int
@@ -47,6 +58,7 @@ func TestLookupEgressRejectsBadAnswers(t *testing.T) {
 		"http error": {500, "ip=203.0.113.7\n"},
 		"no ip":      {200, "loc=NL\n"},
 		"garbage ip": {200, "ip=not-an-ip\n"},
+		"ipv6":       {200, "ip=2001:db8::1\nloc=NL\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := traceServer(t, func(int64) (int, string) { return resp.code, resp.body })

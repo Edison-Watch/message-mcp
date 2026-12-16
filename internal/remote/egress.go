@@ -60,8 +60,13 @@ func LookupEgress(ctx context.Context, traceURL string) (EgressInfo, error) {
 			info.Country = v
 		}
 	}
-	if net.ParseIP(info.IP) == nil {
-		return EgressInfo{}, fmt.Errorf("trace: no IP address in the answer")
+	if ip := net.ParseIP(info.IP); ip == nil || ip.To4() == nil {
+		return EgressInfo{}, fmt.Errorf("trace: no IPv4 address in the answer")
+	}
+	// The address is what matters; a provider without a country for it
+	// still tells us which address to look up elsewhere.
+	if info.Country == "" {
+		info.Country = "unknown"
 	}
 	return info, nil
 }
