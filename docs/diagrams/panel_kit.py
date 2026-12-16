@@ -1,0 +1,40 @@
+"""Shared Hackbox drawing helpers for the README panels and the architecture diagram."""
+import os, icons_lib as L
+from icons_lib import I, E, defs
+L.KEEP.add("whatsapp")
+HERE = os.path.dirname(os.path.abspath(__file__))
+BK, GR, CY, WH, G2, G3, GN, RD, AM = "#000000", "#9BA4A6", "#C3FFFD", "#FFFFFF", "#383838", "#1C1C1C", "#00C781", "#FF3B4D", "#F5B041"
+MONO = "'JetBrains Mono','IBM Plex Mono',ui-monospace,Menlo,monospace"
+
+def T(x, y, t, size=14, fill=GR, anchor="start", weight=400, mono=False):
+    f = f"font-family:{MONO};" if mono else ""
+    return f'<text x="{x}" y="{y}" text-anchor="{anchor}" style="{f}font-size:{size}px;font-weight:{weight};fill:{fill}">{t}</text>'
+
+def box(x, y, w, h, stroke=CY, tag=None, sw=1.5, fill=BK):
+    s = f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"/>'
+    if tag is not None:
+        tw, th = w * .4, max(h * .1, 16)
+        s += f'<rect x="{x+sw/2}" y="{y+sw/2}" width="{tw:.1f}" height="{th:.1f}" fill="{CY}"/>'
+        if tag: s += T(x + 8, y + th / 2 + 5, tag, 11, BK, weight=700, mono=True)
+    return s
+
+WA = lambda x, y, s: E("whatsapp", x, y, s)
+def arrow(x1, y1, x2, y2, c=CY, w=2.5, both=False, dash=""):
+    return f'<path d="M{x1} {y1}L{x2} {y2}" stroke="{c}" stroke-width="{w}" fill="none" {dash} marker-end="url(#m{c[1:]})"' + (f' marker-start="url(#m{c[1:]})"' if both else "") + "/>"
+def chip(x, y, t, c=CY, fill=BK, anchor="middle", icon=None):
+    w = len(t) * 8 + 26 + (22 if icon else 0); rx = {"middle": x - w / 2, "start": x, "end": x - w}[anchor]
+    s = f'<rect x="{rx:.0f}" y="{y-17}" width="{w:.0f}" height="26" fill="{fill}" stroke="{c}"/>'
+    tx = rx + 13
+    if icon: s += I(icon, rx + 9, y - 13, 18, c); tx += 22
+    return s + T(tx, y + 1, t, 13, c, weight=700, mono=True)
+def title(t, sub):
+    return (f'<rect x="36" y="26" width="34" height="34" fill="none" stroke="{CY}" stroke-width="2"/><rect x="37" y="27" width="13.6" height="3.4" fill="{CY}"/>'
+            + T(86, 52, t, 26, WH, weight=800) + T(88, 76, sub, 12, GR, weight=600, mono=True))
+def page(name, W, H, body):
+    marks = "".join(f'<marker id="m{c[1:]}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="{c}"/></marker>' for c in (CY, GR, GN, RD))
+    dots = "".join(f'<rect x="{x}" y="{y}" width="2" height="2" fill="{CY}" opacity=".45"/>' for x in range(50, W, 50) for y in range(100, H, 50) if (x * 7 + y * 3) % 11 == 0)
+    html = f'''<!doctype html><html><head><meta charset="utf-8"><style>body{{margin:0;background:#000}}text{{font-family:Inter,Arial,sans-serif}}</style></head>
+<body><svg width="{W}" height="{H}" viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" style="display:block;background:#000"><defs>{defs}{marks}</defs>{dots}{body}</svg></body></html>'''
+    open(os.path.join(HERE, f"{name}.html"), "w").write(html)
+    return W, H
+

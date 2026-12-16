@@ -6,22 +6,7 @@ One binary links your own accounts on **WhatsApp, Telegram, Google Messages, Ins
 
 > WhatsApp appears in the examples and images below because it was the first network we tested end to end. Every network uses the same tools, the same policy gate and the same storage.
 
-```
-                    ┌──────────────────── message-mcp (one binary) ────────────────────┐
-                    │                                                                  │
- ┌───────┐   MCP    │  ┌───────────┐   ┌─────────────┐   ┌──────────────────────────┐  │      ┌──────────────────┐
- │ Agent │◀────────▶│  │ 20 tools  │──▶│ policy gate │──▶│ network connectors       │──┼─────▶│ WhatsApp         │
- └───────┘  stdio   │  │ read,     │   │ kill switch │   │ (bridgev2, in-process)   │  │      │ Telegram         │
-            or HTTP │  │ search,   │   │ reply-first │   │                          │  │      │ Google Messages  │
-                    │  │ send, ... │   │ rate caps   │   │                          │  │      │ Instagram        │
-                    │  └───────────┘   │ broadcast   │   └────────────┬─────────────┘  │      │ Messenger        │
-                    │                  │ audit log   │                │                │      │ LinkedIn, X      │
-                    │                  └─────────────┘   ┌────────────▼─────────────┐  │      │ LINE             │
-                    │                                    │ encrypted SQLite storage │  │      │ (+ Signal, Slack)│
-                    │                                    │ sessions, messages, media│  │      └──────────────────┘
-                    │                                    └──────────────────────────┘  │
-                    └──────────────────────────────────────────────────────────────────┘
-```
+![Architecture: one binary, a local (stdio) and a cloud (HTTPS) route, every network](docs/architecture.png)
 
 ## Two ways to run it: local or cloud
 

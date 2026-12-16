@@ -1,10 +1,10 @@
 # Diagram generator
 
-`architecture.py` writes `architecture.html` (inline SVG plus HTML device mockups);
-`render.js` screenshots it to `docs/architecture.png` with Playwright at 2x (`node render.js`).
+`architecture.py` writes `architecture.html` (inline SVG); `render.js` screenshots it to
+`docs/architecture.png` with Playwright at 2x. Shared drawing helpers are in `panel_kit.py`.
 
 ```bash
-cd docs/diagrams && python3 architecture.py && node render.js
+cd docs/diagrams && python3 architecture.py && node render.js architecture 1580 780
 ```
 
 - Palette: Baseline Black `#000000`, Graphene Grey `#9BA4A6`, Core Cyan `#C3FFFD`,
