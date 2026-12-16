@@ -25,6 +25,10 @@ type Def struct {
 	// PatchExample adjusts the connector's example config before it is
 	// parsed, e.g. to inject API credentials from the environment.
 	PatchExample func(example string) string
+	// ManualBackfill lets the connector run the backfills it asks for itself
+	// (the bridge's backfill queue stays off), e.g. Messenger's encrypted
+	// history once the user gives their PIN.
+	ManualBackfill bool
 	// Server is the fake server name used in this network's IDs.
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
@@ -49,7 +53,10 @@ var registry = []Def{
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
 		// Email and password on a sign-in page we host, instead of browser cookies.
 		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite"},
-		Note:  "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"); flows \"facebook\" and \"messenger\" take browser cookies instead"},
+		// Encrypted chats keep their history in Messenger's secure storage:
+		// sign-in asks for its PIN, and then loads that history.
+		PatchExample: messengerHistory, ManualBackfill: true,
+		Note:  "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flows \"facebook\" and \"messenger\" take browser cookies instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",
@@ -117,4 +124,10 @@ func telegramCredentials(example string) string {
 // code avoids typing the LINE password at all.
 func lineQRLogin(example string) string {
 	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
+}
+
+// messengerHistory turns on encrypted-history restore: without it, encrypted
+// chats (most recent ones) only get messages sent after sign-in.
+func messengerHistory(example string) string {
+	return strings.Replace(example, "e2ee_backfill: false", "e2ee_backfill: true", 1)
 }
