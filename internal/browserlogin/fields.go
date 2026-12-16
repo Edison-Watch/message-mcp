@@ -201,6 +201,20 @@ func scalar(v any) string {
 	}
 }
 
+// Cookie is a cookie a browser holds, for ResolveCookies.
+type Cookie = cookie
+
+// ResolveCookies maps a cookies step's fields to values from a browser's
+// cookies alone, the way a sign-in window does. missing lists the required
+// fields still unknown.
+func ResolveCookies(fields []bridgev2.LoginCookieField, cookies []Cookie) (values map[string]string, missing []string) {
+	return resolve(fields, &observed{Cookies: cookies})
+}
+
+// URLMatches reports whether u matches a cookies step's WaitForURLPattern
+// (an empty pattern matches every address).
+func URLMatches(pattern, u string) bool { return urlMatches(pattern, []string{u}) }
+
 // urlMatches reports whether any open tab matches the step's wait pattern.
 func urlMatches(pattern string, urls []string) bool {
 	if pattern == "" {

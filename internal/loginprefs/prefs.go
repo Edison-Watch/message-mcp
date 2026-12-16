@@ -14,6 +14,15 @@ type Prefs struct {
 	// default if there is no PasswordFlow; its cookies are then pasted into a
 	// one-use form. Networks without it keep the pasted-cookie form.
 	BrowserFlow string
+	// SiteDomains, if set, let a cookies step on one of these sites (each
+	// with its subdomains, e.g. facebook.com and its CDNs) run in the
+	// server's browser, shown on the sign-in page: the user signs in on the
+	// network's real pages, and the server reads the session's cookies from
+	// that browser. The browser may load nothing else.
+	SiteDomains []string
+	// PageNote is shown on every step of the sign-in page, e.g. what the
+	// network will ask the user afterwards.
+	PageNote string
 	// PasswordFlow is the default flow otherwise (remote mode, no browser).
 	PasswordFlow string
 	// PasswordNote replaces the network's note when PasswordFlow is the default.

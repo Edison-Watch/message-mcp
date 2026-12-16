@@ -3,6 +3,7 @@
 (() => {
   const img = document.getElementById("screen");
   const kbd = document.getElementById("kbd");
+  const address = document.getElementById("address");
   if (!img || !kbd) return;
   const base = location.pathname;
   let seq = 0;
@@ -28,6 +29,12 @@
       }
       // Only now, so a frame whose body failed is asked for again.
       seq = Number(r.headers.get("X-Frame")) || seq;
+      // The site the browser is on, like an address bar.
+      const site = r.headers.get("X-Address");
+      if (address && site) {
+        const secure = site.startsWith("https://");
+        address.textContent = (secure ? "\u{1F512} " : "Not secure: ") + site.replace(/^https?:\/\//, "");
+      }
       const url = URL.createObjectURL(blob);
       const old = img.src;
       img.src = url;

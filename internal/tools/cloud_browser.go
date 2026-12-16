@@ -22,6 +22,8 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/storage"
+	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/rs/zerolog"
 
@@ -91,29 +93,38 @@ type browserOptions struct {
 type cloudBrowser struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	proxy  *browserProxy // nil without MESSAGE_MCP_PROXY
 
 	mu      sync.Mutex
 	frame   []byte // the latest screen, JPEG
 	seq     int
+	address string  // scheme://host of the page shown, for the viewer's address bar
 	w, h    float64 // the viewport in CSS pixels, from the frame metadata
 	changed chan struct{}
 	inputMu sync.Mutex // one input at a time, in the order received
 }
 
 func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrowser, error) {
+	proxy, err := proxyFromEnv()
+	if err != nil {
+		// Never go around a proxy the operator set.
+		return nil, err
+	}
 	lifeCtx, lifeCancel := context.WithTimeout(parent, browserLifetime)
-	ctx, stop, err := launchChrome(lifeCtx)
+	ctx, stop, err := launchChrome(lifeCtx, proxy)
 	if err != nil {
 		lifeCancel()
 		return nil, err
 	}
 	cancel := func() { stop(); lifeCancel() }
-	b := &cloudBrowser{ctx: ctx, cancel: cancel, changed: make(chan struct{})}
+	b := &cloudBrowser{ctx: ctx, cancel: cancel, changed: make(chan struct{}), proxy: proxy}
 
 	// Subscribe before the first page loads, so no request or frame is missed.
 	paused := chromedp.Events(ctx, fetch.RequestPaused)
 	frames := chromedp.Events(ctx, page.ScreencastFrame)
 	navigations := chromedp.Events(ctx, page.FrameRequestedNavigation)
+	loaded := chromedp.Events(ctx, page.FrameNavigated)
+	auths := chromedp.Events(ctx, fetch.AuthRequired)
 	console := chromedp.Console(ctx)
 	if err := b.setup(); err != nil {
 		cancel()
@@ -126,9 +137,18 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 		return opts.allowResource(u)
 	}
 	var once sync.Once
-	report := func(result string) { once.Do(func() { go opts.onResult(result) }) }
+	report := func(result string) {
+		if opts.onResult != nil {
+			once.Do(func() { go opts.onResult(result) })
+		}
+	}
+	catch := func(u *url.URL) bool { return opts.catch != nil && opts.catch(u) }
+	watch := func(u *url.URL) bool { return opts.watch != nil && opts.watch(u) }
 	// find reports the app link in text, if it is there and complete.
 	find := func(text string) bool {
+		if opts.link == nil {
+			return false
+		}
 		for _, m := range opts.link.FindAllString(text, -1) {
 			link := strings.TrimRight(jsEscapes.Replace(m), `\.,;)`)
 			if u, err := url.Parse(link); err == nil && u.Query().Get("context_data") != "" {
@@ -145,11 +165,11 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 			}
 			u, perr := url.Parse(ev.Request.URL + ev.Request.URLFragment)
 			if ev.ResponseStatusCode != 0 || ev.ResponseErrorReason != "" {
-				b.inspectResponse(ev, u, perr == nil && opts.watch(u), find)
+				b.inspectResponse(ev, u, perr == nil && watch(u), find)
 				continue
 			}
 			switch {
-			case perr == nil && ev.ResourceType == network.ResourceTypeDocument && opts.catch(u):
+			case perr == nil && ev.ResourceType == network.ResourceTypeDocument && catch(u):
 				_, _ = chromedp.Call(ctx, fetch.FailRequest, fetch.FailRequestParams{RequestID: ev.RequestID, ErrorReason: network.ErrorReasonAborted})
 				report(u.String())
 			case perr == nil && allowed(ev.ResourceType, u):
@@ -169,6 +189,39 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 		}
 	}()
 	go func() {
+		// The proxy asks for its password, once per request: asked again, the
+		// password was wrong, and answering again would loop. A site's own
+		// password prompt is refused.
+		answered := map[fetch.RequestID]bool{}
+		for ev, err := range auths {
+			if err != nil {
+				return
+			}
+			answer := &fetch.AuthChallengeResponse{Response: fetch.AuthChallengeResponseResponseCancelAuth}
+			if ev.AuthChallenge != nil && ev.AuthChallenge.Source == fetch.AuthChallengeSourceProxy && proxy != nil && proxy.user != "" && !answered[ev.RequestID] {
+				answered[ev.RequestID] = true
+				answer = &fetch.AuthChallengeResponse{Response: fetch.AuthChallengeResponseResponseProvideCredentials, Username: proxy.user, Password: proxy.pass}
+			}
+			_, _ = chromedp.Call(ctx, fetch.ContinueWithAuth, fetch.ContinueWithAuthParams{RequestID: ev.RequestID, AuthChallengeResponse: answer})
+		}
+	}()
+	go func() {
+		// The top page's site, shown above the screen like an address bar.
+		for ev, err := range loaded {
+			if err != nil {
+				return
+			}
+			if ev.Frame == nil || ev.Frame.ParentID != "" {
+				continue
+			}
+			if u, err := url.Parse(ev.Frame.URL); err == nil && u.Host != "" {
+				b.mu.Lock()
+				b.address = u.Scheme + "://" + u.Host
+				b.mu.Unlock()
+			}
+		}
+	}()
+	go func() {
 		for msg, err := range console {
 			if err != nil {
 				return
@@ -182,6 +235,11 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 				break
 			}
 			b.mu.Lock()
+			if b.changed == nil {
+				// Stopped: a frame that arrives after shutdown is dropped.
+				b.mu.Unlock()
+				break
+			}
 			b.frame, b.seq = ev.Data, b.seq+1
 			if ev.Metadata != nil && ev.Metadata.DeviceWidth > 0 {
 				b.w, b.h = ev.Metadata.DeviceWidth, ev.Metadata.DeviceHeight
@@ -215,7 +273,7 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 // the environment it needs and with its sandbox when the host allows one. So
 // a page that broke out of Chrome's renderer could not read the server's data
 // (its directory is 0700) or its secrets (its environment).
-func launchChrome(parent context.Context) (context.Context, context.CancelFunc, error) {
+func launchChrome(parent context.Context, proxy *browserProxy) (context.Context, context.CancelFunc, error) {
 	path := chromePath()
 	if path == "" {
 		return nil, nil, errors.New("no Chrome on this server")
@@ -234,6 +292,11 @@ func launchChrome(parent context.Context) (context.Context, context.CancelFunc, 
 		chromedp.Flag("password-store", "basic"),
 		chromedp.Flag("use-mock-keychain", true),
 		chromedp.Flag("lang", "en-US"),
+	}
+	if proxy != nil {
+		// Every request through the proxy; "<-loopback>" stops Chrome's
+		// default of going around it for this machine's own addresses.
+		base = append(base, chromedp.ProxyServer(proxy.server), chromedp.Flag("proxy-bypass-list", "<-loopback>"))
 	}
 	run, err := chromeRunAs()
 	if err != nil {
@@ -278,6 +341,46 @@ func launchChrome(parent context.Context) (context.Context, context.CancelFunc, 
 	return ctx, func() { cancel(); run.cleanup() }, nil
 }
 
+// ProxyEnv names the proxy for Meta's traffic (networks.Def.Proxied, and this
+// browser, which only ever signs in to Meta), e.g. http://user:pass@host:8080.
+const ProxyEnv = "MESSAGE_MCP_PROXY"
+
+// browserProxy is how Chrome uses the proxy: the server for --proxy-server,
+// and the user and password the proxy asks for, if any.
+type browserProxy struct{ server, user, pass string }
+
+// proxyFromEnv reads ProxyEnv. Errors never repeat the URL, which may hold a
+// password.
+func proxyFromEnv() (*browserProxy, error) {
+	raw := os.Getenv(ProxyEnv)
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return nil, errors.New(ProxyEnv + " is not a proxy URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "http", "https":
+	case "socks5", "socks5h", "socks4":
+		if u.User != nil {
+			return nil, errors.New("Chrome cannot use a SOCKS proxy with a password; set " + ProxyEnv + " to the provider's HTTP proxy address")
+		}
+		if scheme == "socks5h" {
+			scheme = "socks5"
+		}
+	default:
+		return nil, errors.New(ProxyEnv + " must be an http, https or socks5 URL")
+	}
+	p := &browserProxy{server: scheme + "://" + u.Host}
+	if u.User != nil {
+		p.user = u.User.Username()
+		p.pass, _ = u.User.Password()
+	}
+	return p, nil
+}
+
 // noChromeSandbox is set once Chrome's sandbox failed to start on this host,
 // so later browsers do not try it again.
 var noChromeSandbox atomic.Bool
@@ -318,7 +421,7 @@ func (b *cloudBrowser) setup() error {
 	if _, err := chromedp.Call(b.ctx, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: browserWidth, Height: browserHeight, DeviceScaleFactor: 1}); err != nil {
 		return err
 	}
-	if _, err := chromedp.Call(b.ctx, fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{
+	if _, err := chromedp.Call(b.ctx, fetch.Enable, fetch.EnableParams{HandleAuthRequests: new(b.proxy != nil), Patterns: []*fetch.RequestPattern{
 		// Every request, of every kind, waits for the allowlist before it leaves.
 		{URLPattern: "*", RequestStage: fetch.RequestStageRequest},
 		{URLPattern: "*", ResourceType: network.ResourceTypeDocument, RequestStage: fetch.RequestStageResponse},
@@ -361,7 +464,35 @@ func (b *cloudBrowser) inspectResponse(ev fetch.EventRequestPaused, u *url.URL, 
 	_, _ = chromedp.Call(b.ctx, fetch.ContinueResponse, fetch.ContinueResponseParams{RequestID: ev.RequestID})
 }
 
+// session returns the address of the page the browser shows and every cookie
+// it holds, for a sign-in on the network's own site.
+func (b *cloudBrowser) session() (string, []browserlogin.Cookie, error) {
+	info, err := chromedp.Call(b.ctx, target.GetTargetInfo, target.GetTargetInfoParams{})
+	if err != nil {
+		return "", nil, err
+	}
+	if info.TargetInfo == nil {
+		return "", nil, errors.New("no page")
+	}
+	all, err := chromedp.Call(b.ctx, storage.GetCookies, storage.GetCookiesParams{})
+	if err != nil {
+		return "", nil, err
+	}
+	cookies := make([]browserlogin.Cookie, 0, len(all.Cookies))
+	for _, c := range all.Cookies {
+		cookies = append(cookies, browserlogin.Cookie{Name: c.Name, Value: c.Value, Domain: c.Domain})
+	}
+	return info.TargetInfo.URL, cookies, nil
+}
+
 func (b *cloudBrowser) stop() { b.cancel() }
+
+// pageAddress is the scheme://host of the page the browser shows.
+func (b *cloudBrowser) pageAddress() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.address
+}
 
 func (b *cloudBrowser) alive() bool { return b.ctx.Err() == nil }
 
@@ -495,6 +626,7 @@ func serveBrowser(w http.ResponseWriter, r *http.Request, b *cloudBrowser, origi
 		default:
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.Header().Set("X-Frame", strconv.Itoa(seq))
+			w.Header().Set("X-Address", b.pageAddress())
 			_, _ = w.Write(frame)
 		}
 	case sub == "/input" && r.Method == http.MethodPost:

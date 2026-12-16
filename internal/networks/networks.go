@@ -30,6 +30,9 @@ type Def struct {
 	// history once the user gives their PIN, then the chat's history from
 	// before it was encrypted.
 	BackfillQueue bool
+	// Proxied sends the network's connections through MESSAGE_MCP_PROXY,
+	// when it is set, so the network sees them from the proxy's address.
+	Proxied bool
 	// Server is the fake server name used in this network's IDs.
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
@@ -50,14 +53,17 @@ var registry = []Def{
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
-		Note: "login with browser cookies from instagram.com"},
+		Proxied: true,
+		Note:    "login with browser cookies from instagram.com"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
-		// Email and password on a sign-in page we host, instead of browser cookies.
-		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite"},
+		// Email and password on a sign-in page we host, as the Messenger app
+		// signs in (Beeper does the same). Flow "facebook" instead opens
+		// facebook.com itself in the server's browser (SiteDomains).
+		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite", SiteDomains: facebookSites, PageNote: metaSignInNote},
 		// Encrypted chats keep their history in Messenger's secure storage:
 		// sign-in asks for its PIN, and then loads that history.
-		PatchExample: messengerHistory, BackfillQueue: true,
-		Note: "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flows \"facebook\" and \"messenger\" take browser cookies instead"},
+		PatchExample: messengerConfig, BackfillQueue: true, Proxied: true,
+		Note: "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flow \"facebook\" opens facebook.com itself on the sign-in page instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",
@@ -127,8 +133,20 @@ func lineQRLogin(example string) string {
 	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
 }
 
-// messengerHistory turns on encrypted-history restore: without it, encrypted
-// chats (most recent ones) only get messages sent after sign-in.
-func messengerHistory(example string) string {
-	return strings.Replace(example, "e2ee_backfill: false", "e2ee_backfill: true", 1)
+// facebookSites are what Facebook's sign-in pages load: its own pages, its
+// CDNs, and its sandbox domain (captchas run in an fbsbx.com frame).
+var facebookSites = []string{"facebook.com", "messenger.com", "fbcdn.net", "facebook.net", "fbsbx.com"}
+
+// metaSignInNote prepares the user for the alert Meta sends about a new
+// sign-in. A user who answers "This wasn't me" gets the account locked.
+const metaSignInNote = "Facebook will see this as a sign-in from a new iPhone and may ask \"Was this you?\" in the Facebook app or by email. " +
+	"It was: that's SealGate Messages signing in for you. Tap \"Yes, it was me\", or Facebook may lock the account."
+
+// messengerConfig turns on encrypted-history restore (without it, encrypted
+// chats, most recent ones, only get messages sent after sign-in), and sends
+// the encrypted chat connection through the proxy too, when one is set, so
+// Meta sees every connection from one place.
+func messengerConfig(example string) string {
+	example = strings.Replace(example, "e2ee_backfill: false", "e2ee_backfill: true", 1)
+	return strings.Replace(example, "proxy_e2ee: false", "proxy_e2ee: true", 1)
 }

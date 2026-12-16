@@ -21,6 +21,18 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 )
 
+// renderPage writes the sign-in page. It sets the brand, so every page has
+// it, whichever path built the view.
+func renderPage(w http.ResponseWriter, code int, v pageView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	v.Brand = Brand
+	_ = loginPageTpl.Execute(w, v)
+}
+
+// Brand is the product name the sign-in page shows the user.
+const Brand = "SealGate Messages"
+
 const (
 	// loginPageLifetime bounds how long one sign-in link stays usable.
 	loginPageLifetime = 15 * time.Minute
@@ -36,38 +48,44 @@ const (
 var loginPageTpl = template.Must(template.New("login").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 {{if .Refresh}}<meta http-equiv="refresh" content="3">{{end}}
-<title>Sign in to {{.Network}}</title>
+<title>Connect {{.Network}} · {{.Brand}}</title>
 <style>
-body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f4f5f7;color:#1c1e21;margin:0;padding:24px}
+body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f3f4f6;color:#111827;margin:0;padding:24px}
 main{max-width:400px;margin:8vh auto;background:#fff;border-radius:12px;padding:28px;box-shadow:0 1px 3px #0002}
+.brand{font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#6b7280;margin:0 0 4px}
 h1{font-size:20px;margin:0 0 16px}
 p{margin:0 0 16px;white-space:pre-line}
 label{display:block;font-weight:600;margin:0 0 6px}
-input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid #ccd0d5;border-radius:8px;margin:0 0 4px}
-small{display:block;color:#65676b;margin:0 0 14px}
+input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;margin:0 0 4px}
+small{display:block;color:#6b7280;margin:0 0 14px}
 .field{margin:0 0 14px}
-button{width:100%;font:inherit;font-weight:600;padding:11px;border:0;border-radius:8px;background:#1877f2;color:#fff;cursor:pointer;margin-top:6px}
-.alt{background:#e4e6eb;color:#1c1e21}
-a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:11px;border-radius:8px;background:#fff;color:#1c1e21;border:1px solid #ccd0d5;margin:0 0 16px}
+button{width:100%;font:inherit;font-weight:600;padding:11px;border:0;border-radius:8px;background:#111827;color:#fff;cursor:pointer;margin-top:6px}
+.alt{background:#e5e7eb;color:#111827}
+a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:11px;border-radius:8px;background:#fff;color:#111827;border:1px solid #d1d5db;margin:0 0 16px}
 ol{margin:0 0 16px;padding-left:20px}li{margin:0 0 8px}
-code{font:13px ui-monospace,monospace;background:#f0f2f5;padding:1px 4px;border-radius:4px;word-break:break-all}
+code{font:13px ui-monospace,monospace;background:#f3f4f6;padding:1px 4px;border-radius:4px;word-break:break-all}
 .err{background:#fdecea;color:#8a1c12;border-radius:8px;padding:10px 12px}
 .ok{background:#e7f6ec;color:#14532d;border-radius:8px;padding:10px 12px}
 .code{font:600 28px ui-monospace,monospace;letter-spacing:4px;text-align:center}
-.muted{color:#65676b;font-size:14px}
+.muted{color:#6b7280;font-size:14px}
+.note{background:#fef3c7;color:#78350f;border-radius:8px;padding:10px 12px;font-size:15px}
 img,audio{display:block;max-width:100%;margin:0 auto 14px}
 .screen{position:relative;margin:0 -12px 12px}
-.screen img{width:100%;height:auto;aspect-ratio:{{.ScreenW}}/{{.ScreenH}};border:1px solid #ccd0d5;border-radius:8px;cursor:pointer;touch-action:pan-x;background:#fff;margin:0}
-.screen img.typing{outline:2px solid #1877f2}
+.addr{font:14px system-ui,-apple-system,sans-serif;color:#111827;background:#f3f4f6;border:1px solid #d1d5db;border-bottom:0;border-radius:8px 8px 0 0;padding:6px 10px;margin:0 -12px;min-height:18px}
+.addr+.screen img{border-radius:0 0 8px 8px}
+.screen img{width:100%;height:auto;aspect-ratio:{{.ScreenW}}/{{.ScreenH}};border:1px solid #d1d5db;border-radius:8px;cursor:pointer;touch-action:pan-x;background:#fff;margin:0}
+.screen img.typing{outline:2px solid #111827}
 .screen textarea{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none}
 </style></head><body><main>
-<h1>Sign in to {{.Network}}</h1>
+<p class="brand">{{.Brand}}</p>
+<h1>Connect your {{.Network}} account</h1>
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 {{if .Done}}<p class="ok">{{.Message}}</p>
 {{else if .Failed}}<p>Ask your assistant to start signing in again.</p>
 {{else}}
 {{if .Message}}<p>{{.Message}}</p>{{end}}
-{{if .Screen}}<div class="screen"><img id="screen" alt="{{.ScreenAlt}}" src="data:,"><textarea id="kbd" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Type into the browser"></textarea></div>
+{{if .Note}}<p class="note">{{.Note}}</p>{{end}}
+{{if .Screen}}{{if .AddressBar}}<div class="addr" id="address"></div>{{end}}<div class="screen"><img id="screen" alt="{{.ScreenAlt}}" src="data:,"><textarea id="kbd" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Type into the browser"></textarea></div>
 <script src="{{.Script}}"></script>{{end}}
 {{if .StartBrowser}}<form method="post"><input type="hidden" name="step" value="{{.Nonce}}"><input type="hidden" name="action" value="browser">
 <button type="submit">{{.StartBrowser}}</button></form>{{end}}
@@ -88,7 +106,7 @@ img,audio{display:block;max-width:100%;margin:0 auto 14px}
 <button type="submit" class="alt">{{.GoBackLabel}}</button></form>{{end}}
 {{if .Refresh}}<p class="muted">This page updates by itself.</p>{{end}}
 {{end}}
-<p class="muted">What you enter here goes only to your message-mcp server, which signs in to {{.Network}} for you. Your assistant never sees it.</p>
+<p class="muted">Your agent never sees your credentials. What you enter here goes only to {{.Brand}}, which signs in to {{.Network}} for you.</p>
 </main></body></html>`))
 
 // FormHost mounts credential forms on a public router (remote mode).
@@ -257,11 +275,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 	}
 	page := &loginPage{url: origin + path, ctx: ctx, close: cancel}
 
-	render := func(w http.ResponseWriter, code int, v pageView) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(code)
-		_ = loginPageTpl.Execute(w, v)
-	}
+	render := renderPage
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -332,13 +346,19 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 				return
 			}
 			if r.PostForm.Get("action") == "browser" {
-				f, ok := redirectField(step)
-				if !ok || !cloudBrowserAvailable() {
+				f, isProvider := redirectField(step)
+				var err error
+				switch {
+				case isProvider && cloudBrowserAvailable():
+					err = ls.startBrowser(page.ctx, step, f)
+				case ls.siteStep(step):
+					err = ls.startSiteBrowser(page.ctx, step)
+				default:
 					ls.mu.Unlock()
 					http.Error(w, "This step has no browser.", http.StatusConflict)
 					return
 				}
-				if err := ls.startBrowser(page.ctx, step, f); err != nil {
+				if err != nil {
 					ls.notice = "Could not start the browser on the server. Try again in a moment."
 				}
 				ls.mu.Unlock()
@@ -559,6 +579,9 @@ type pageView struct {
 	// Screen shows it.
 	StartBrowser     string
 	Screen           bool
+	AddressBar       bool   // show the site the browser is on above the screen
+	Note             string // the network's PageNote
+	Brand            string // the product name; render sets it
 	ScreenAlt        string
 	ScreenW, ScreenH int
 	Script           string
@@ -582,13 +605,16 @@ type attachmentView struct {
 // view renders the session's current state for the sign-in page. Caller holds ls.mu.
 func (ls *loginSession) view() pageView {
 	v := pageView{Network: ls.net.Name, Nonce: ls.nonce, Button: "Continue", GoBackLabel: "Try another way", Error: ls.notice,
-		ScreenW: browserWidth, ScreenH: browserHeight}
+		ScreenW: browserWidth, ScreenH: browserHeight, Note: ls.net.PageNote}
 	step := ls.step
 	if ls.err == nil && !ls.verifying {
 		v.CanGoBack = ls.canTryAnotherWay(step)
 	}
 	if field, ok := redirectField(step); ok && ls.err == nil && !ls.verifying {
 		return ls.redirectView(v, step, field)
+	}
+	if ls.siteStep(step) && ls.err == nil && !ls.verifying {
+		return ls.siteView(v, step)
 	}
 	switch {
 	case ls.err != nil:
@@ -808,7 +834,7 @@ func (ls *loginSession) redirectView(v pageView, step *bridgev2.LoginStep, f bri
 	if cloudBrowserAvailable() {
 		// The app-webview step runs in a browser on the server, shown here.
 		if ls.cloud != nil && ls.cloud.alive() {
-			v.Message = "Sign in to " + provider + " in the window below. It's a browser on your message-mcp server, so " +
+			v.Message = "Sign in to " + provider + " in the window below. It's a browser on your " + Brand + " server, so " +
 				ls.net.Name + " gets the confirmation directly. Click to type; pasting works too."
 			v.Screen, v.ScreenAlt = true, provider+" sign-in"
 			return v
