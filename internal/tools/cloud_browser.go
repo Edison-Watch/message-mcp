@@ -189,13 +189,17 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 		}
 	}()
 	go func() {
-		// The proxy asks for its password; a site's own password prompt is refused.
+		// The proxy asks for its password, once per request: asked again, the
+		// password was wrong, and answering again would loop. A site's own
+		// password prompt is refused.
+		answered := map[fetch.RequestID]bool{}
 		for ev, err := range auths {
 			if err != nil {
 				return
 			}
 			answer := &fetch.AuthChallengeResponse{Response: fetch.AuthChallengeResponseResponseCancelAuth}
-			if ev.AuthChallenge != nil && ev.AuthChallenge.Source == fetch.AuthChallengeSourceProxy && proxy != nil && proxy.user != "" {
+			if ev.AuthChallenge != nil && ev.AuthChallenge.Source == fetch.AuthChallengeSourceProxy && proxy != nil && proxy.user != "" && !answered[ev.RequestID] {
+				answered[ev.RequestID] = true
 				answer = &fetch.AuthChallengeResponse{Response: fetch.AuthChallengeResponseResponseProvideCredentials, Username: proxy.user, Password: proxy.pass}
 			}
 			_, _ = chromedp.Call(ctx, fetch.ContinueWithAuth, fetch.ContinueWithAuthParams{RequestID: ev.RequestID, AuthChallengeResponse: answer})

@@ -132,3 +132,44 @@ func TestPageNote(t *testing.T) {
 		t.Error("the page uses Facebook's blue")
 	}
 }
+
+// Pages built outside view(), like "This sign-in was canceled.", still say
+// whose they are.
+func TestCanceledPageHasBrand(t *testing.T) {
+	rec := httptest.NewRecorder()
+	renderPage(rec, http.StatusBadRequest, pageView{Network: "Facebook Messenger", Failed: true, Error: "This sign-in was canceled."})
+	page := rec.Body.String()
+	for _, want := range []string{"Connect Facebook Messenger · SealGate Messages", `<p class="brand">SealGate Messages</p>`, "goes only to SealGate Messages, which"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q:\n%s", want, page)
+		}
+	}
+}
+
+// A wrong proxy password is given once per request, not again and again.
+func TestCloudBrowserWrongProxyPassword(t *testing.T) {
+	if !cloudBrowserAvailable() {
+		t.Skip("no Chrome on this machine")
+	}
+	var asked atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Header().Set("Proxy-Authenticate", `Basic realm="test"`)
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL, _ := url.Parse(proxy.URL)
+	t.Setenv(ProxyEnv, "http://user:wrong@"+proxyURL.Host)
+	b, err := startCloudBrowser(t.Context(), browserOptions{start: "http://site.invalid/",
+		allow: func(u *url.URL) bool { return u.Host == "site.invalid" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.stop()
+	time.Sleep(3 * time.Second)
+	// About a dozen: Chrome's own retries of the page, each answered once.
+	// Answering every challenge instead runs to some 75 before Chrome stops.
+	if n := asked.Load(); n == 0 || n > 30 {
+		t.Fatalf("the proxy was asked %d times; want each request answered once, not a loop", n)
+	}
+}

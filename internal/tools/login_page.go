@@ -21,6 +21,15 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 )
 
+// renderPage writes the sign-in page. It sets the brand, so every page has
+// it, whichever path built the view.
+func renderPage(w http.ResponseWriter, code int, v pageView) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	v.Brand = Brand
+	_ = loginPageTpl.Execute(w, v)
+}
+
 // Brand is the product name the sign-in page shows the user.
 const Brand = "SealGate Messages"
 
@@ -76,7 +85,7 @@ img,audio{display:block;max-width:100%;margin:0 auto 14px}
 {{else}}
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .Note}}<p class="note">{{.Note}}</p>{{end}}
-{{if .Screen}}{{if .AddressBar}}<div class="addr" id="address" aria-label="Address of the page below"></div>{{end}}<div class="screen"><img id="screen" alt="{{.ScreenAlt}}" src="data:,"><textarea id="kbd" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Type into the browser"></textarea></div>
+{{if .Screen}}{{if .AddressBar}}<div class="addr" id="address"></div>{{end}}<div class="screen"><img id="screen" alt="{{.ScreenAlt}}" src="data:,"><textarea id="kbd" autocapitalize="off" autocomplete="off" spellcheck="false" aria-label="Type into the browser"></textarea></div>
 <script src="{{.Script}}"></script>{{end}}
 {{if .StartBrowser}}<form method="post"><input type="hidden" name="step" value="{{.Nonce}}"><input type="hidden" name="action" value="browser">
 <button type="submit">{{.StartBrowser}}</button></form>{{end}}
@@ -266,11 +275,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 	}
 	page := &loginPage{url: origin + path, ctx: ctx, close: cancel}
 
-	render := func(w http.ResponseWriter, code int, v pageView) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(code)
-		_ = loginPageTpl.Execute(w, v)
-	}
+	render := renderPage
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -576,7 +581,7 @@ type pageView struct {
 	Screen           bool
 	AddressBar       bool   // show the site the browser is on above the screen
 	Note             string // the network's PageNote
-	Brand            string // the product name, Brand
+	Brand            string // the product name; render sets it
 	ScreenAlt        string
 	ScreenW, ScreenH int
 	Script           string
@@ -600,7 +605,7 @@ type attachmentView struct {
 // view renders the session's current state for the sign-in page. Caller holds ls.mu.
 func (ls *loginSession) view() pageView {
 	v := pageView{Network: ls.net.Name, Nonce: ls.nonce, Button: "Continue", GoBackLabel: "Try another way", Error: ls.notice,
-		ScreenW: browserWidth, ScreenH: browserHeight, Note: ls.net.PageNote, Brand: Brand}
+		ScreenW: browserWidth, ScreenH: browserHeight, Note: ls.net.PageNote}
 	step := ls.step
 	if ls.err == nil && !ls.verifying {
 		v.CanGoBack = ls.canTryAnotherWay(step)

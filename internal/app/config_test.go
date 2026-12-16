@@ -64,8 +64,11 @@ func TestProxyForMetaOnly(t *testing.T) {
 	}
 	t.Setenv(tools.ProxyEnv, "")
 	for _, def := range networks.All() {
-		if cfg, err := LoadConfig(def, def.New()); err != nil || cfg.Proxy.IsConfigured() {
-			t.Errorf("%s without a proxy: %v %+v", def.ID, err, cfg.Proxy)
+		cfg, err := LoadConfig(def, def.New())
+		if err != nil {
+			t.Errorf("%s without a proxy: %v", def.ID, err)
+		} else if cfg.Proxy.IsConfigured() {
+			t.Errorf("%s without a proxy: proxy set %+v", def.ID, cfg.Proxy)
 		}
 	}
 }
