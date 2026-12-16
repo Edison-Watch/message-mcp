@@ -56,7 +56,7 @@ var registry = []Def{
 		// Encrypted chats keep their history in Messenger's secure storage:
 		// sign-in asks for its PIN, and then loads that history.
 		PatchExample: messengerHistory, ManualBackfill: true,
-		Note:  "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"); flows \"facebook\" and \"messenger\" take browser cookies instead"},
+		Note:  "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flows \"facebook\" and \"messenger\" take browser cookies instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",
@@ -122,12 +122,12 @@ func telegramCredentials(example string) string {
 // lineQRLogin turns on the LINE QR flow. The bridge hides it by default
 // because Beeper's clients prefer email login; for an agent, scanning a QR
 // code avoids typing the LINE password at all.
+func lineQRLogin(example string) string {
+	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
+}
+
 // messengerHistory turns on encrypted-history restore: without it, encrypted
 // chats (most recent ones) only get messages sent after sign-in.
 func messengerHistory(example string) string {
 	return strings.Replace(example, "e2ee_backfill: false", "e2ee_backfill: true", 1)
-}
-
-func lineQRLogin(example string) string {
-	return strings.Replace(example, "qr_login: false", "qr_login: true", 1)
 }

@@ -219,6 +219,10 @@ func safeLoginError(err error, values map[string]string) error {
 	return errors.New(msg)
 }
 
+// digitsOnly matches a field pattern that accepts only digits, such as
+// ^[0-9]{6}$ or \d+.
+var digitsOnly = regexp.MustCompile(`^\^?(\[0-9\]|\\d)(\{\d+(,\d*)?\}|[+*])?\$?$`)
+
 // echoes says whether msg quotes v. A short value (a PIN, a code) counts only
 // as a whole word, so "1" does not match "Try again in 10 minutes".
 func echoes(msg, v string) bool {
@@ -674,8 +678,10 @@ func fieldFor(f bridgev2.LoginInputDataField) fieldView {
 	if f.Type == bridgev2.LoginInputFieldTypePassword && f.MaxLength > 0 && f.MaxLength <= 8 {
 		// A short PIN (Messenger's secure storage PIN), not the account
 		// password: the browser must not fill in a saved password here.
-		fv.Autocomplete = "off"
-		if strings.Contains(f.Pattern, "[0-9]") || strings.Contains(f.Pattern, `\d`) {
+		// Password managers ignore "off" on password inputs, but not
+		// "new-password".
+		fv.Autocomplete = "new-password"
+		if digitsOnly.MatchString(f.Pattern) {
 			fv.InputMode = "numeric"
 		}
 	}
