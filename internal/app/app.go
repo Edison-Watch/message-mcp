@@ -57,8 +57,11 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 	// only appear once a new message arrives.
 	cfg.Backfill.Enabled = true
 	cfg.Backfill.MaxInitialMessages = 50
-	// Only the backfills the connector asks for (the queue itself stays off).
-	cfg.Backfill.Queue.Manual = def.ManualBackfill
+	if def.BackfillQueue {
+		cfg.Backfill.Queue.Enabled = true
+		cfg.Backfill.Queue.MaxBatches = backfillMaxBatches
+		cfg.Backfill.Queue.BatchDelay = backfillBatchDelay
+	}
 	cfg.Bridge.Backfill = cfg.Backfill
 	all := &bridgeconfig.Permissions{SendEvents: true, Commands: true, Login: true, Admin: true}
 	cfg.Bridge.Permissions = bridgeconfig.PermissionConfig{"*": all}
@@ -67,6 +70,14 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 	cfg.Bridge.CleanupUnknownRooms = false
 	return &cfg, nil
 }
+
+// The backfill queue fetches up to this many batches (of batch_size, 100
+// messages) per chat, one batch at a time across all chats, this many
+// seconds apart, so a sign-in doesn't flood the network with requests.
+const (
+	backfillMaxBatches = 10
+	backfillBatchDelay = 10
+)
 
 func OpenDB(path string, log zerolog.Logger) (*dbutil.Database, error) {
 	db, err := dbutil.NewWithDialect("file:"+path+"?_txlock=immediate", "sqlite3-fk-wal")

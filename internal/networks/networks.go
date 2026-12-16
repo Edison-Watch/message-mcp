@@ -25,10 +25,11 @@ type Def struct {
 	// PatchExample adjusts the connector's example config before it is
 	// parsed, e.g. to inject API credentials from the environment.
 	PatchExample func(example string) string
-	// ManualBackfill lets the connector run the backfills it asks for itself
-	// (the bridge's backfill queue stays off), e.g. Messenger's encrypted
-	// history once the user gives their PIN.
-	ManualBackfill bool
+	// BackfillQueue runs the bridge's backfill queue, which pages older
+	// history into each chat in the background, e.g. Messenger's encrypted
+	// history once the user gives their PIN, then the chat's history from
+	// before it was encrypted.
+	BackfillQueue bool
 	// Server is the fake server name used in this network's IDs.
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
@@ -55,8 +56,8 @@ var registry = []Def{
 		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite"},
 		// Encrypted chats keep their history in Messenger's secure storage:
 		// sign-in asks for its PIN, and then loads that history.
-		PatchExample: messengerHistory, ManualBackfill: true,
-		Note:  "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flows \"facebook\" and \"messenger\" take browser cookies instead"},
+		PatchExample: messengerHistory, BackfillQueue: true,
+		Note: "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flows \"facebook\" and \"messenger\" take browser cookies instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
 		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",

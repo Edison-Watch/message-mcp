@@ -9,8 +9,9 @@ import (
 )
 
 // Messenger restores encrypted history after the user's PIN: its connector
-// must have e2ee_backfill on, and the bridge must run the backfills the
-// connector asks for. Other networks keep the queue fully off.
+// must have e2ee_backfill on, and the bridge's backfill queue must run, since
+// a chat's encrypted history and its older unencrypted history come in
+// separate batches. Other networks keep the queue fully off.
 func TestMessengerRestoresEncryptedHistory(t *testing.T) {
 	for _, def := range networks.All() {
 		conn := def.New()
@@ -22,8 +23,9 @@ func TestMessengerRestoresEncryptedHistory(t *testing.T) {
 			if !conn.(*meta.MetaConnector).Config.E2EEBackfill {
 				t.Error("messenger: e2ee_backfill is off")
 			}
-			if !cfg.Bridge.Backfill.Queue.Manual || cfg.Bridge.Backfill.Queue.Enabled {
-				t.Errorf("messenger: queue = %+v, want manual only", cfg.Bridge.Backfill.Queue)
+			q := cfg.Bridge.Backfill.Queue
+			if !q.Enabled || q.MaxBatches <= 0 || q.BatchDelay <= 0 || q.BatchSize <= 0 {
+				t.Errorf("messenger: queue = %+v, want on, with a positive batch size and delay and a batch cap", q)
 			}
 		} else if cfg.Bridge.Backfill.Queue.AnyEnabled() {
 			t.Errorf("%s: backfill queue on", def.ID)
