@@ -166,7 +166,12 @@ func TestCloudBrowserWrongProxyPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.stop()
-	time.Sleep(3 * time.Second)
+	for deadline := time.Now().Add(10 * time.Second); asked.Load() == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the browser never reached the proxy")
+		}
+	}
+	time.Sleep(3 * time.Second) // long enough for a loop to show
 	// About a dozen: Chrome's own retries of the page, each answered once.
 	// Answering every challenge instead runs to some 75 before Chrome stops.
 	if n := asked.Load(); n == 0 || n > 30 {

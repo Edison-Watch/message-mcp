@@ -235,6 +235,11 @@ func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrows
 				break
 			}
 			b.mu.Lock()
+			if b.changed == nil {
+				// Stopped: a frame that arrives after shutdown is dropped.
+				b.mu.Unlock()
+				break
+			}
 			b.frame, b.seq = ev.Data, b.seq+1
 			if ev.Metadata != nil && ev.Metadata.DeviceWidth > 0 {
 				b.w, b.h = ev.Metadata.DeviceWidth, ev.Metadata.DeviceHeight
