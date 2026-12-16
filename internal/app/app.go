@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"text/template"
@@ -63,6 +64,12 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 		cfg.Backfill.Queue.BatchDelay = backfillBatchDelay
 	}
 	cfg.Bridge.Backfill = cfg.Backfill
+	if def.Proxied {
+		// Meta judges a sign-in by where it comes from: a data center far from
+		// the user looks like someone else's. The proxy puts the connections
+		// where the user is.
+		cfg.Proxy.URL = os.Getenv(tools.ProxyEnv)
+	}
 	all := &bridgeconfig.Permissions{SendEvents: true, Commands: true, Login: true, Admin: true}
 	cfg.Bridge.Permissions = bridgeconfig.PermissionConfig{"*": all}
 	cfg.Bridge.BridgeNotices = false
@@ -73,10 +80,11 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 
 // The backfill queue fetches up to this many batches (of batch_size, 100
 // messages) per chat, one batch at a time across all chats, this many
-// seconds apart, so a sign-in doesn't flood the network with requests.
+// seconds apart. Short enough that a chat's history shows up within a minute
+// or two of sign-in, long enough not to flood the network with requests.
 const (
 	backfillMaxBatches = 10
-	backfillBatchDelay = 10
+	backfillBatchDelay = 2
 )
 
 func OpenDB(path string, log zerolog.Logger) (*dbutil.Database, error) {

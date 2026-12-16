@@ -4,8 +4,10 @@ import (
 	"testing"
 
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
+	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/networks"
+	"github.com/Edison-Watch/message-mcp/internal/tools"
 )
 
 // Messenger restores encrypted history after the user's PIN: its connector
@@ -29,6 +31,41 @@ func TestMessengerRestoresEncryptedHistory(t *testing.T) {
 			}
 		} else if cfg.Bridge.Backfill.Queue.AnyEnabled() {
 			t.Errorf("%s: backfill queue on", def.ID)
+		}
+	}
+}
+
+// MESSAGE_MCP_PROXY reaches Meta's networks only: Messenger (with its
+// encrypted chat connection) and Instagram. Other networks would refuse to
+// start with a proxy their connector does not support.
+func TestProxyForMetaOnly(t *testing.T) {
+	const proxy = "http://user:secret@proxy.example:8080"
+	t.Setenv(tools.ProxyEnv, proxy)
+	for _, def := range networks.All() {
+		conn := def.New()
+		cfg, err := LoadConfig(def, conn)
+		if err != nil {
+			t.Fatalf("%s: %v", def.ID, err)
+		}
+		_, canProxy := conn.(bridgev2.ProxyingNetwork)
+		switch def.ID {
+		case "messenger", "instagram":
+			if cfg.Proxy.URL != proxy || !canProxy {
+				t.Errorf("%s: proxy %q, connector supports one: %v", def.ID, cfg.Proxy.URL, canProxy)
+			}
+		default:
+			if cfg.Proxy.IsConfigured() {
+				t.Errorf("%s: proxy set", def.ID)
+			}
+		}
+		if def.ID == "messenger" && !conn.(*meta.MetaConnector).Config.ProxyE2EE {
+			t.Error("messenger: the encrypted chat connection goes around the proxy")
+		}
+	}
+	t.Setenv(tools.ProxyEnv, "")
+	for _, def := range networks.All() {
+		if cfg, err := LoadConfig(def, def.New()); err != nil || cfg.Proxy.IsConfigured() {
+			t.Errorf("%s without a proxy: %v %+v", def.ID, err, cfg.Proxy)
 		}
 	}
 }

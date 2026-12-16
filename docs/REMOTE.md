@@ -67,6 +67,7 @@ once with the variable unchanged, then remove it to open the server to everyone.
 | `MESSAGE_MCP_SENDING` | all | `off` disables all sends |
 | `MESSAGE_MCP_CHROME` | all | unset: find Chromium/Chrome; a path to use that browser; `off` disables the server's browser |
 | `MESSAGE_MCP_CHROME_USER` | all, as root | `chrome`, else `nobody`: the unprivileged user the server's browser runs as |
+| `MESSAGE_MCP_PROXY` | all | unset: Meta sees connections from the server's address. `http://user:pass@host:8080`, or `socks5://host:1080` without a password: Messenger and Instagram connect through it (Messenger's encrypted chats too), and so does the server's browser. Use a fixed address in your users' country: Meta judges a sign-in by where it comes from, and a data center far away looks like someone else ("Was this you?", then a locked account). Chrome cannot use a SOCKS proxy with a password, so the server's browser refuses to start with one |
 
 The `EDISON_*` names and values match the fleet servers' `wrangler.jsonc`.
 
