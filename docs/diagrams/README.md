@@ -1,10 +1,11 @@
 # Diagram generator
 
-`architecture.py` writes `architecture.html` (inline SVG); `render.js` screenshots it to
-`docs/architecture.png` with Playwright at 2x. Shared drawing helpers are in `panel_kit.py`.
+`architecture.py` writes the three README overview images (`architecture`, `modes`, `variants`)
+as HTML; `render.js` screenshots each to `docs/<name>.png` with Playwright at 2x. Shared drawing
+helpers are in `panel_kit.py`; messaging app logos are in `icons/brands/` (Simple Icons, CC0).
 
 ```bash
-cd docs/diagrams && python3 architecture.py && node render.js architecture 1580 780
+cd docs/diagrams && python3 architecture.py && while read n w h; do node render.js $n $w $h; done < overview.sizes
 ```
 
 - Palette: Baseline Black `#000000`, Graphene Grey `#9BA4A6`, Core Cyan `#C3FFFD`,

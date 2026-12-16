@@ -38,3 +38,23 @@ def page(name, W, H, body):
     open(os.path.join(HERE, f"{name}.html"), "w").write(html)
     return W, H
 
+
+# ---------- brand logos (Simple Icons, CC0; see icons/brands/README.md) ----------
+import json, re as _re
+_BR = os.path.join(HERE, "icons", "brands")
+BRANDS = json.load(open(os.path.join(_BR, "brands.json")))
+NETS = ["whatsapp", "telegram", "googlemessages", "instagram", "messenger", "linkedin", "x", "line", "signal", "slack"]
+FULL_ONLY = {"telegram", "line"}
+OPTIONAL = {"signal", "slack"}
+
+def logo(n, x, y, s=56, dim=False):
+    """App-style tile: brand-colored rounded square with the white glyph. dim greys it out."""
+    d = _re.search(r'<path d="([^"]+)"', open(os.path.join(_BR, n + ".svg")).read()).group(1)
+    bg = "#" + BRANDS[n]["hex"]
+    stroke = ""
+    if bg.upper() == "#000000": bg, stroke = "#161616", ' stroke="#3a3a3a" stroke-width="1.5"'
+    if dim: bg, stroke = "#141414", ' stroke="#333" stroke-width="1.5"'
+    g = s * .56; o = (s - g) / 2
+    return (f'<g opacity="{.55 if dim else 1}"><rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{s*.24:.1f}" fill="{bg}"{stroke}/>'
+            f'<svg x="{x+o:.1f}" y="{y+o:.1f}" width="{g:.1f}" height="{g:.1f}" viewBox="0 0 24 24"><path d="{d}" fill="{"#555" if dim else "#fff"}"/></svg></g>')
+def name(n): return BRANDS[n]["title"]

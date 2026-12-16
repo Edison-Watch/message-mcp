@@ -4,7 +4,7 @@
 const { chromium } = require('playwright');
 const path = require('path');
 (async () => {
-  const [name, w, h] = [process.argv[2] || 'architecture', +(process.argv[3] || 1580), +(process.argv[4] || 780)];
+  const [name, w, h] = [process.argv[2] || 'architecture', +(process.argv[3] || 1580), +(process.argv[4] || 500)];
   const b = await chromium.launch();
   const p = await b.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
   await p.goto('file://' + path.join(__dirname, name + '.html'));
