@@ -158,13 +158,20 @@ func TestSiteSignInInCloudBrowser(t *testing.T) {
 	if page := getPage(t, link); !strings.Contains(page, `id="screen"`) || !strings.Contains(page, `id="address"`) {
 		t.Fatalf("expected the live view with an address bar:\n%s", page)
 	}
-	resp, err := http.Get(link + "/frame?after=0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Address") != site.URL {
-		t.Fatalf("frame: %d, address %q", resp.StatusCode, resp.Header.Get("X-Address"))
+	// The first frame can come before the page's address is known: the bar
+	// is blank for a moment, then shows the site.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		resp, err := http.Get(link + "/frame?after=0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && resp.Header.Get("X-Address") == site.URL {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("frame: %d, address %q", resp.StatusCode, resp.Header.Get("X-Address"))
+		}
 	}
 
 	send := func(in browserInput) {
@@ -202,7 +209,7 @@ func TestSiteSignInInCloudBrowser(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	resp, err = http.Get(link + "/frame?after=0")
+	resp, err := http.Get(link + "/frame?after=0")
 	if err != nil {
 		t.Fatal(err)
 	}
