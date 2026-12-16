@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,8 +38,15 @@ func (f *Forms) Mount(path string, h http.Handler) func() {
 }
 
 func (f *Forms) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A page owns its path and the paths under it (/login/<token>/frame, ...).
+	path := r.URL.Path
+	if rest, ok := strings.CutPrefix(path, "/login/"); ok {
+		if token, _, found := strings.Cut(rest, "/"); found {
+			path = "/login/" + token
+		}
+	}
 	f.mu.Lock()
-	h := f.routes[r.URL.Path]
+	h := f.routes[path]
 	f.mu.Unlock()
 	if h == nil {
 		w.Header().Set("Cache-Control", "no-store")

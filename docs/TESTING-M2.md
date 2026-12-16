@@ -13,7 +13,7 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 | Signal (signal build) | QR | scan in Signal > Settings > Linked devices | starts ✅; QR blocked by sandbox network |
 | Google Messages | `google` | Google cookies (`SAPISID`, `OSID`, ...) from messages.google.com | first step ✅ |
 | Instagram | `android`, `instagram`, `instagram-password` | username + password (or cookies) | first step ✅ |
-| Messenger | `facebook`, `messenger`, `messenger-lite`, ... | cookies `xs`, `c_user`, `datr` | first step ✅ |
+| Messenger | `messenger-lite`, `facebook`, `messenger`, `messenger-lite-android` | Facebook email and password on the sign-in page, then captcha/2FA if asked; "Verify with Google" in a browser on the server shown in the page (the cookie flows take `xs`, `c_user`, `datr`) | full sign-in on a real account ✅ (password, captcha, Verify with Google) |
 | LinkedIn | browser: `cookies`; else `password` | sign in on linkedin.com in the window that opens; else email + password | first step ✅; real login page loads in the window and capture waits for sign-in ✅; full sign-in on a real account not yet tested |
 | Slack (slack build) | browser: `token`; else `email` | sign in on slack.com in the window that opens; else email, then the code Slack emails | not in the default build: live browser sign-in captured the session but Slack rejected it ([BUILDING.md](BUILDING.md#slack)) |
 | X DMs | `cookies` (browser window, else pasted) | sign in on x.com in the window that opens; else paste `ct0`, `auth_token` (the `password` flow needs a browser after the password) | first step ✅ |
@@ -21,7 +21,7 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 
 **Browser sign-in (local mode).** When message-mcp finds Chrome, Edge, Brave, Chromium, Arc or Vivaldi and a display, linking LinkedIn or X (and Slack in the slack build) opens a window on the network's own sign-in page with a fresh, throwaway profile. The user signs in as usual (password, Google or Apple, 2FA). Once signed in, message-mcp reads the session over the DevTools protocol, submits it, closes the window and deletes the profile; nobody copies cookies or headers. If the window fails or is closed, the manual form below is the fallback. Set `MESSAGE_MCP_BROWSER` to a browser binary to choose one, or to `off` to disable this. Without a browser, and in remote mode, LinkedIn defaults to the `password` flow. Other networks are unchanged. `scripts/login-smoke.py ./message-mcp linkedin` runs one login against a local build without an MCP client.
 
-For cookie, PIN, password, or token steps, open the returned loopback link on the machine running message-mcp. Enter the requested credentials in that form, then poll `account_login_status`. The link expires after ten minutes. An accepted submission gets a fresh two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
+For cookie, PIN, password, or token steps, `account_login_status` returns a sign-in link (loopback locally, `<PUBLIC_URL>/login/...` when hosted). The user completes every remaining step of that login on the same page (password, 2FA method, code, captcha) while the agent polls `account_login_status`. The link lasts fifteen minutes; each submission gets a two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
 
 For each network, check:
 

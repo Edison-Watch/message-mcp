@@ -344,3 +344,21 @@ func TestEdisonJWTConfigDefaults(t *testing.T) {
 		t.Fatal("accepted an unknown auth mode")
 	}
 }
+
+func TestFormsServeTheirSubpaths(t *testing.T) {
+	forms := NewForms("https://example.com")
+	unmount := forms.Mount("/login/abc", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(r.URL.Path)) }))
+	for path, want := range map[string]int{"/login/abc": 200, "/login/abc/frame": 200, "/login/abcd": 404, "/login/ab/c": 404, "/login/": 404} {
+		rec := httptest.NewRecorder()
+		forms.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want {
+			t.Errorf("%s: %d, want %d", path, rec.Code, want)
+		}
+	}
+	unmount()
+	rec := httptest.NewRecorder()
+	forms.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login/abc/frame", nil))
+	if rec.Code != 404 {
+		t.Errorf("subpath still served after unmount: %d", rec.Code)
+	}
+}

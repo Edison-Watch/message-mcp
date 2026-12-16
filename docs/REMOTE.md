@@ -65,6 +65,8 @@ once with the variable unchanged, then remove it to open the server to everyone.
 | `MESSAGE_MCP_OAUTH_SCOPES` | oauth | advertised in metadata |
 | `MESSAGE_MCP_TELEGRAM_API_ID` / `_API_HASH` | for Telegram | from my.telegram.org |
 | `MESSAGE_MCP_SENDING` | all | `off` disables all sends |
+| `MESSAGE_MCP_CHROME` | all | unset: find Chromium/Chrome; a path to use that browser; `off` disables the server's browser |
+| `MESSAGE_MCP_CHROME_USER` | all, as root | `chrome`, else `nobody`: the unprivileged user the server's browser runs as |
 
 The `EDISON_*` names and values match the fleet servers' `wrangler.jsonc`.
 
@@ -117,5 +119,6 @@ Each client opens your provider's login page once, then calls the tools with the
 
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
-- Password, code and explicitly named cookie logins open a one-time form at `<PUBLIC_URL>/login/...` (10 minutes, one use).
-- The server cannot open a browser on the user's machine, so LinkedIn defaults to its password flow here and X to pasting its `ct0` and `auth_token` cookies in the one-use form (X's password flow needs a browser after the password). Slack, in builds with `-tags slack`, defaults to its email-code flow.
+- Password, code and cookie logins open a sign-in page at `<PUBLIC_URL>/login/...`: one link per login, valid 15 minutes, which walks the user through every step (password, 2FA, ...). Each submission is bound to the step it was shown for.
+- The server cannot open a browser on the user's machine, so LinkedIn defaults to its password flow here and X to pasting its `ct0` and `auth_token` cookies on the sign-in page (X's password flow needs a browser after the password). Slack, in builds with `-tags slack`, defaults to its email-code flow.
+- Steps that only an app's webview can finish (Messenger's "Verify with Google") run in a Chromium on the server, which the sign-in page shows live and the user drives; the image installs `chromium` for this (~250 MB of RAM while a sign-in is open). `MESSAGE_MCP_CHROME` names another browser binary, or `off` to fall back to pasting the return address. A server running as root runs Chromium as an unprivileged user (`chrome`, which the image creates, else `nobody`; or `MESSAGE_MCP_CHROME_USER`) with a clean environment, and does not start Chromium at all if there is no such user. It tries Chromium's sandbox first; most container hosts forbid the namespaces the sandbox needs, and then Chromium runs without it (still as the unprivileged user, with a warning in the log).
