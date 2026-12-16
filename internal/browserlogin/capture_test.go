@@ -485,3 +485,22 @@ func TestPipeRecvLimit(t *testing.T) {
 		t.Fatal("recv accepted a message over the limit")
 	}
 }
+
+// A raw value that passes wins over an earlier cookie that passes only once
+// decoded, and domains compare without regard to case.
+func TestCookieRawBeforeDecoded(t *testing.T) {
+	fields := []bridgev2.LoginCookieField{{ID: "d", Required: true,
+		Sources: []bridgev2.LoginCookieFieldSource{{Type: bridgev2.LoginCookieTypeCookie, Name: "d", CookieDomain: "slack.com"}}}}
+	fields[0].Pattern = `^xoxd-[a-zA-Z0-9/+=]+$`
+	obs := &observed{Cookies: []cookie{
+		{Name: "d", Value: "xoxd-old%2Fv", Domain: ".slack.com"},
+		{Name: "d", Value: "xoxd-new/v", Domain: ".Slack.com"},
+	}}
+	if values, _ := resolve(fields, obs); values["d"] != "xoxd-new/v" {
+		t.Fatalf("d = %q, want the raw valid cookie", values["d"])
+	}
+	obs.Cookies = obs.Cookies[:1]
+	if values, _ := resolve(fields, obs); values["d"] != "xoxd-old/v" {
+		t.Fatalf("d = %q, want the decoded cookie when no raw one passes", values["d"])
+	}
+}

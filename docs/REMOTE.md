@@ -99,7 +99,7 @@ In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC
 ## Railway
 
 1. New service from this GitHub repo; Railway builds the `Dockerfile` (build arg `VARIANT=lite`
-   to leave out Telegram).
+   to leave out Telegram and LINE).
 2. Attach a **volume** at `/data` (every user's sessions, messages and audit log live there).
 3. Set the variables above (`MESSAGE_MCP_DATA_KEY` as a secret).
 4. Generate a domain; set `MESSAGE_MCP_PUBLIC_URL` to it.
@@ -119,6 +119,6 @@ Each client opens your provider's login page once, then calls the tools with the
 
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
-- Cookie and password logins open a sign-in page at `<PUBLIC_URL>/login/...`: one link per login, valid 15 minutes, which walks the user through every step (password, 2FA, ...). Each submission is bound to the step it was shown for.
-- The server cannot open a browser on the user's machine, so LinkedIn defaults to its `password` flow here instead of browser sign-in.
+- Password, code and cookie logins open a sign-in page at `<PUBLIC_URL>/login/...`: one link per login, valid 15 minutes, which walks the user through every step (password, 2FA, ...). Each submission is bound to the step it was shown for.
+- The server cannot open a browser on the user's machine, so LinkedIn defaults to its password flow here and X to pasting its `ct0` and `auth_token` cookies on the sign-in page (X's password flow needs a browser after the password). Slack, in builds with `-tags slack`, defaults to its email-code flow.
 - Steps that only an app's webview can finish (Messenger's "Verify with Google") run in a Chromium on the server, which the sign-in page shows live and the user drives; the image installs `chromium` for this (~250 MB of RAM while a sign-in is open). `MESSAGE_MCP_CHROME` names another browser binary, or `off` to fall back to pasting the return address. A server running as root runs Chromium as an unprivileged user (`chrome`, which the image creates, else `nobody`; or `MESSAGE_MCP_CHROME_USER`) with a clean environment, and does not start Chromium at all if there is no such user. It tries Chromium's sandbox first; most container hosts forbid the namespaces the sandbox needs, and then Chromium runs without it (still as the unprivileged user, with a warning in the log).

@@ -77,23 +77,30 @@ func lookup(src bridgev2.LoginCookieFieldSource, obs *observed, ok func(string) 
 	switch src.Type {
 	case bridgev2.LoginCookieTypeCookie:
 		// The cookie on the exact domain first: a site can set one with the
-		// same name on a subdomain (e.g. a workspace's own host).
+		// same name on a subdomain (e.g. a workspace's own host). Within each
+		// pass, every raw value is tried before any decoded one, so an older
+		// encoded cookie cannot win over a valid raw one.
+		//
+		// Some sites store cookies URL-encoded (Slack's "d" holds %2F and %2B),
+		// while the connector's pattern and login expect the decoded value.
+		// Decode only when no raw value passes: other connectors, such as
+		// Meta's for its "xs" cookie, want the value exactly as sent.
+		// PathUnescape keeps a literal "+" (QueryUnescape would make it a space).
 		for _, exact := range []bool{true, false} {
+			var cands []string
 			for _, c := range obs.Cookies {
-				if c.Name != src.Name || !domainMatches(c.Domain, src.CookieDomain) ||
-					exact != (src.CookieDomain == "" || strings.TrimPrefix(c.Domain, ".") == strings.TrimPrefix(src.CookieDomain, ".")) {
-					continue
+				if c.Name == src.Name && domainMatches(c.Domain, src.CookieDomain) &&
+					exact == (src.CookieDomain == "" || sameDomain(c.Domain, src.CookieDomain)) {
+					cands = append(cands, c.Value)
 				}
-				if ok(c.Value) {
-					return c.Value
+			}
+			for _, v := range cands {
+				if ok(v) {
+					return v
 				}
-				// Some sites store cookies URL-encoded (Slack's "d" holds %2F and
-				// %2B), while the connector's pattern and login expect the decoded
-				// value. Decode only when the raw value fails: other connectors,
-				// such as Meta's for its "xs" cookie, want the value exactly as
-				// sent. PathUnescape keeps a literal "+" (QueryUnescape would make
-				// it a space).
-				if dec, err := url.PathUnescape(c.Value); err == nil && dec != c.Value && ok(dec) {
+			}
+			for _, v := range cands {
+				if dec, err := url.PathUnescape(v); err == nil && dec != v && ok(dec) {
 					return dec
 				}
 			}
@@ -133,6 +140,12 @@ func lookup(src bridgev2.LoginCookieFieldSource, obs *observed, ok func(string) 
 		}
 	}
 	return ""
+}
+
+// sameDomain reports whether two cookie domains are the same, ignoring case
+// and a leading dot.
+func sameDomain(a, b string) bool {
+	return strings.TrimPrefix(strings.ToLower(a), ".") == strings.TrimPrefix(strings.ToLower(b), ".")
 }
 
 func domainMatches(have, want string) bool {

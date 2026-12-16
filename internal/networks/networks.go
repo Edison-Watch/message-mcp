@@ -6,15 +6,15 @@ import (
 	"regexp"
 	"strings"
 
-	line "github.com/beeper/line/pkg/connector"
 	gmessages "go.mau.fi/mautrix-gmessages/pkg/connector"
 	linkedin "go.mau.fi/mautrix-linkedin/pkg/connector"
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
 	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
-	slack "go.mau.fi/mautrix-slack/pkg/connector"
 	twitter "go.mau.fi/mautrix-twitter/pkg/connector"
 	whatsapp "go.mau.fi/mautrix-whatsapp/pkg/connector"
 	"maunium.net/go/mautrix/bridgev2"
+
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 )
 
 // Def describes one network.
@@ -29,15 +29,8 @@ type Def struct {
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
 	Note string
-	// BrowserFlow is the default flow when message-mcp can open a browser on
-	// the user's machine: a cookies step whose values are read from a window
-	// on the network's own sign-in page. Networks without it keep the pasted
-	// cookie form for cookie steps.
-	BrowserFlow string
-	// PasswordFlow is the default flow otherwise (remote mode, no browser).
-	PasswordFlow string
-	// PasswordNote replaces Note when PasswordFlow is the default.
-	PasswordNote string
+	// Prefs are the login preferences (default flows, hidden flows).
+	loginprefs.Prefs
 }
 
 var registry = []Def{
@@ -55,16 +48,20 @@ var registry = []Def{
 		Note: "login with browser cookies from instagram.com"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
 		// Email and password on a sign-in page we host, instead of browser cookies.
-		PasswordFlow: "messenger-lite",
-		Note:         "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"); flows \"facebook\" and \"messenger\" take browser cookies instead"},
+		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite"},
+		Note:  "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"); flows \"facebook\" and \"messenger\" take browser cookies instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
-		BrowserFlow: "cookies", Note: "a browser window opens on linkedin.com; the user signs in there as usual",
-		PasswordFlow: "password", PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"},
-	{ID: "slack", Name: "Slack", New: func() bridgev2.NetworkConnector { return &slack.SlackConnector{} },
-		Note: "login with browser cookies and token from your Slack workspace"},
+		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
+		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",
+			PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"}},
+	{ID: "slack", Name: "Slack", New: nil}, // filled in, with its login preferences, by networks_slack.go when built with -tags slack
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },
-		Note: "login with browser cookies from x.com"},
-	{ID: "line", Name: "LINE", New: func() bridgev2.NetworkConnector { return &line.LineConnector{} },
+		// No PasswordFlow: after the password, X runs hidden steps that need a
+		// real browser, so without one the cookies flow (pasted) is the only
+		// one that can finish.
+		Note:  "a browser window opens on x.com and the user signs in there as usual; without a browser (or in remote mode), the user pastes the ct0 and auth_token cookies from x.com into a one-use login form",
+		Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}},
+	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
 		PatchExample: lineQRLogin,
 		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }
@@ -84,10 +81,15 @@ func All() []Def {
 	return out
 }
 
-func register(id string, ctor func() bridgev2.NetworkConnector) {
+// register fills in a network's constructor from a build-tagged file; opts
+// may set what only that build needs, such as its login preferences.
+func register(id string, ctor func() bridgev2.NetworkConnector, opts ...func(*Def)) {
 	for i := range registry {
 		if registry[i].ID == id {
 			registry[i].New = ctor
+			for _, o := range opts {
+				o(&registry[i])
+			}
 		}
 	}
 }

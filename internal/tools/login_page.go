@@ -123,13 +123,6 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	// window on the user's computer; the sign-in page is the fallback.
 	var browserErr error
 	if err == nil && step != nil && step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && ls.ctx.Err() == nil {
-		if ls.net.BrowserFlow == "" && step.CookiesParams.JSRequired {
-			next := "This login requires a provider webview. Choose another login flow."
-			if ls.net.ID == "twitter" {
-				next = "This X login requires a provider webview. Restart account_login_start with network=twitter and flow=cookies."
-			}
-			return jsonResult(map[string]string{"network": ls.net.ID, "status": "unsupported_step", "next": next})
-		}
 		if ls.browser != "" && ls.net.BrowserFlow != "" {
 			res, ok, err := ls.browserResult(step)
 			if ok || err != nil {
@@ -137,8 +130,11 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 			}
 			browserErr = ls.capture.err
 		}
-		if ls.net.BrowserFlow != "" && !formCanSatisfy(step) {
-			next := "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+		if formBlocked(ls.net, step) {
+			next := "This login requires a provider webview. Choose another login flow."
+			if ls.net.BrowserFlow != "" {
+				next = "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+			}
 			if browserErr != nil {
 				next = "The sign-in window failed (" + browserErr.Error() + "). Restart account_login_start to try again."
 			}
@@ -648,7 +644,7 @@ func (ls *loginSession) view() pageView {
 
 func fieldFor(f bridgev2.LoginInputDataField) fieldView {
 	fv := fieldView{ID: f.ID, Label: fmt.Sprint(f.Name), Hint: fmt.Sprint(f.Description),
-		Placeholder: fmt.Sprint(f.Placeholder), Required: !f.Optional, Type: "text"}
+		Placeholder: fmt.Sprint(f.Placeholder), Required: !f.Optional, Type: inputType(f.Type)}
 	if fv.Label == "" {
 		fv.Label = f.ID
 	}
@@ -665,11 +661,15 @@ func fieldFor(f bridgev2.LoginInputDataField) fieldView {
 	case bridgev2.LoginInputFieldTypeToken:
 		fv.Type, fv.Autocomplete, secret = "password", "off", true
 	case bridgev2.LoginInputFieldType2FACode:
-		fv.Autocomplete, fv.InputMode, secret = "one-time-code", "numeric", true
+		// A one-time code shows as typed, so the user can check it.
+		fv.Type, fv.Autocomplete, fv.InputMode, secret = "text", "one-time-code", "numeric", true
 	case bridgev2.LoginInputFieldTypeCaptchaCode:
-		fv.Autocomplete = "off"
+		fv.Type, fv.Autocomplete = "text", "off"
 	case bridgev2.LoginInputFieldTypeURL:
 		fv.Type = "url"
+	default:
+		// No declared type: masked (inputType), and never prefilled.
+		secret = fv.Type == "password"
 	}
 	if !secret {
 		fv.Value = f.DefaultValue
@@ -873,4 +873,28 @@ func attachmentFor(a *bridgev2.LoginUserInputAttachment) (attachmentView, bool) 
 	}
 	src := "data:" + a.Info.MimeType + ";base64," + base64.StdEncoding.EncodeToString(a.Content)
 	return attachmentView{Kind: kind, Name: a.FileName, Src: template.URL(src)}, true
+}
+
+// inputType masks everything except plain identifiers such as an email
+// address, so the user can check what they typed next to a password.
+func inputType(t bridgev2.LoginInputFieldType) string {
+	switch t {
+	case bridgev2.LoginInputFieldTypeUsername:
+		return "text"
+	case bridgev2.LoginInputFieldTypePhoneNumber:
+		return "tel"
+	case bridgev2.LoginInputFieldTypeEmail:
+		return "email"
+	}
+	return "password"
+}
+
+// formBlocked reports whether the sign-in page cannot finish step. Networks
+// with browser sign-in refuse any step a person cannot type (formCanSatisfy);
+// the others refuse only JSRequired steps.
+func formBlocked(n *Net, step *bridgev2.LoginStep) bool {
+	if n.BrowserFlow != "" {
+		return !formCanSatisfy(step)
+	}
+	return step.CookiesParams != nil && step.CookiesParams.JSRequired
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 	"github.com/Edison-Watch/message-mcp/internal/mcpbridge"
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 )
@@ -43,10 +45,9 @@ type Net struct {
 	ID   string
 	Name string
 	Note string
-	// See networks.Def.
-	BrowserFlow, PasswordFlow, PasswordNote string
-	Bridge                                  *bridgev2.Bridge
-	MC                                      *mcpbridge.Connector
+	loginprefs.Prefs
+	Bridge *bridgev2.Bridge
+	MC     *mcpbridge.Connector
 }
 
 type Tools struct {
@@ -72,18 +73,35 @@ func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
 
 // defaultFlow picks the login flow with the least work for the user: a browser
 // window on the network's own site when we can open one, else a password or
-// email-code flow, else the connector's first flow.
+// email-code flow, else the browser flow (its cookies form can be pasted
+// without a browser; this also keeps X off its password flow if upstream ever
+// lists that first), else the connector's first advertised flow.
 func (t *Tools) defaultFlow(n *Net) string {
-	if t.browser != "" && n.BrowserFlow != "" {
+	usable := func(id string) bool { return id != "" && !slices.Contains(n.HiddenFlows, id) }
+	if t.browser != "" && usable(n.BrowserFlow) {
 		return n.BrowserFlow
 	}
-	if n.PasswordFlow != "" {
+	if usable(n.PasswordFlow) {
 		return n.PasswordFlow
 	}
-	if flows := n.Bridge.Network.GetLoginFlows(); len(flows) > 0 {
+	if usable(n.BrowserFlow) {
+		return n.BrowserFlow
+	}
+	if flows := advertisedFlows(n); len(flows) > 0 {
 		return flows[0].ID
 	}
 	return ""
+}
+
+// advertisedFlows leaves out HiddenFlows (they need developer credentials).
+func advertisedFlows(n *Net) []bridgev2.LoginFlow {
+	var out []bridgev2.LoginFlow
+	for _, f := range n.Bridge.Network.GetLoginFlows() {
+		if !slices.Contains(n.HiddenFlows, f.ID) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // loginNote says how the default flow works.
@@ -164,7 +182,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 	var netLines []string
 	for _, n := range t.nets {
 		var flows []string
-		for _, f := range n.Bridge.Network.GetLoginFlows() {
+		for _, f := range advertisedFlows(n) {
 			flows = append(flows, fmt.Sprintf("%q", f.ID))
 		}
 		netLines = append(netLines, fmt.Sprintf("%s (%s): default flow %q: %s (flows %s)",
@@ -245,7 +263,7 @@ func (t *Tools) networksList(ctx context.Context, _ mcp.CallToolRequest) (*mcp.C
 	var out []map[string]any
 	for _, n := range t.nets {
 		var flows []map[string]string
-		for _, f := range n.Bridge.Network.GetLoginFlows() {
+		for _, f := range advertisedFlows(n) {
 			flows = append(flows, map[string]string{"id": f.ID, "name": fmt.Sprint(f.Name), "description": fmt.Sprint(f.Description)})
 		}
 		out = append(out, map[string]any{"network": n.ID, "name": n.Name, "login": t.loginNote(n),
