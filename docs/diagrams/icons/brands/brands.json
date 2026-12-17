@@ -1,0 +1,52 @@
+{
+ "whatsapp": {
+  "title": "WhatsApp",
+  "hex": "25D366",
+  "version": "new"
+ },
+ "telegram": {
+  "title": "Telegram",
+  "hex": "26A5E4",
+  "version": "new"
+ },
+ "googlemessages": {
+  "title": "Google Messages",
+  "hex": "1A73E8",
+  "version": "new"
+ },
+ "instagram": {
+  "title": "Instagram",
+  "hex": "FF0069",
+  "version": "new"
+ },
+ "messenger": {
+  "title": "Messenger",
+  "hex": "0866FF",
+  "version": "new"
+ },
+ "linkedin": {
+  "title": "LinkedIn",
+  "hex": "0A66C2",
+  "version": "old"
+ },
+ "x": {
+  "title": "X",
+  "hex": "000000",
+  "version": "new"
+ },
+ "line": {
+  "title": "LINE",
+  "hex": "00C300",
+  "version": "new"
+ },
+ "signal": {
+  "title": "Signal",
+  "hex": "3B45FD",
+  "version": "new"
+ },
+ "slack": {
+  "title": "Slack",
+  "hex": "4A154B",
+  "version": "old"
+ }
+}

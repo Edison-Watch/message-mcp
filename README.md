@@ -1,67 +1,108 @@
-# message-mcp
+<h1><img src="sealgate/message-mcp.svg" width="44" align="top" alt=""> message-mcp</h1>
 
-Safe, policy-checked access to WhatsApp for AI agents, through one MCP interface.
+Safe, policy-checked access to your own messaging accounts for AI agents, through one MCP server.
 
-![Architecture: hosted and on-device routes from the agent to WhatsApp](docs/architecture.png)
+Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or LINE, and your agent can read, search, reply, react and send media. Every send is checked by a policy gate and logged.
 
-![Proven end-to-end: a real WhatsApp message read and answered through matrix-mcp](docs/roundtrip.png)
+![One server, every messaging app](docs/architecture.png)
 
-▶ [Watch the live round trip](docs/whatsapp-roundtrip.mp4)
+## Quickstart
+
+Paste this to your agent:
+
+```text
+Install message-mcp (https://github.com/Edison-Watch/message-mcp) for me.
+If you run on my computer, add it as a local stdio MCP server: npx -y @edison-watch/message-mcp
+(if that package is not published yet, build it from source: docs/BUILDING.md)
+If you run anywhere else, add the cloud MCP server through SealGate: https://msg.sealgate.ai/mcp
+Then help me link my first messaging account.
+```
+
+The agent picks for you: local when it runs on your computer, cloud when it runs anywhere else.
+
+## Local or cloud
+
+<table>
+<tr><th width="50%">Local</th><th width="50%">Cloud</th></tr>
+<tr>
+<td valign="top"><img src="docs/local.png" alt="Local: message-mcp runs on your computer and talks to your apps directly"></td>
+<td valign="top"><img src="docs/cloud.png" alt="Cloud: your agent, anywhere, reaches message-mcp in the cloud through SealGate"></td>
+</tr>
+<tr>
+<td valign="top">Runs on your computer<br>Just you, from your home IP<br>Runs while your MCP client is open</td>
+<td valign="top">Runs on a hosted server, or <a href="docs/REMOTE.md">host your own</a><br>Many users, each kept apart, one outbound IP (static when configured)<br>Always on</td>
+</tr>
+<tr>
+<td valign="top">Add to your MCP client (stdio):<br><code>npx -y @edison-watch/message-mcp</code><br>or <code>brew install message-mcp</code></td>
+<td valign="top">Add to your MCP client, through <a href="https://sealgate.ai">SealGate</a>:<br><code>https://msg.sealgate.ai/mcp</code></td>
+</tr>
+</table>
+
+Lite build (18 MB instead of 29 MB, without Telegram and LINE): `MESSAGE_MCP_VARIANT=lite` with npx, `brew install message-mcp-lite`, or the `VARIANT=lite` Docker build arg when hosting your own.
+
+Homebrew needs `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp` first. npx and Homebrew download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md).
+
+Then ask your agent to link an account. It walks you through the QR code, phone code or sign-in page.
+
+## Policy gate
 
 ![Policy gate: allowed and blocked sends](docs/policy.png)
 
-![Quickstart: setup, pairing code, linked](docs/quickstart.png)
-
 <details>
-<summary>Install</summary>
+<summary>Default limits</summary>
 
-Claude Desktop (`claude_desktop_config.json`):
+| Rule | Default |
+|---|---|
+| Kill switch | `MESSAGE_MCP_SENDING=off` blocks all sends |
+| Reply-first | Only chats with an inbound message in the last 14 days |
+| Rate caps | 30 sends per hour, 200 per day, per account |
+| New accounts | 10 per hour, 50 per day for the first 14 days |
+| No broadcast | Same or near-identical text (case, spacing, punctuation and digits ignored) to more than 3 chats within 10 minutes |
 
-```json
-{ "mcpServers": { "messages": { "command": "npx", "args": ["-y", "@edison-watch/message-mcp"] } } }
-```
-
-Homebrew (macOS, Linux):
-
-```bash
-brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp
-```
-
-```bash
-brew install message-mcp
-```
-
-**Lite** (no Telegram or LINE, 18 MB download instead of 29 MB): `brew install message-mcp-lite`, or add `"env": { "MESSAGE_MCP_VARIANT": "lite" }` to the npx config.
-
-Or download a binary from [Releases](https://github.com/Edison-Watch/message-mcp/releases). Build from source: [docs/BUILDING.md](docs/BUILDING.md).
 </details>
 
 <details>
-<summary>Commands</summary>
+<summary>How each network signs in</summary>
 
-```bash
-prototype/setup.sh
-```
+| Network | Local | Cloud |
+|---|---|---|
+| WhatsApp | QR, or a pairing code typed on the phone | same |
+| Google Messages | QR from the phone app | same |
+| LINE | QR from the phone app (or email, password and PIN) | same |
+| Telegram | Phone number, code, then 2FA password if set | same, on a sign-in page |
+| LinkedIn | Browser window on linkedin.com; without a browser, email and password | Email and password, then any code |
+| X | Browser window on x.com; without a browser, paste the `ct0` and `auth_token` cookies | Paste the `ct0` and `auth_token` cookies |
+| Messenger | Email and password, then optionally the secure storage PIN to restore encrypted history | same; "Verify with Google" runs in a server-side browser |
+| Instagram | Browser cookies | same |
 
-```bash
-prototype/start.sh
-```
+In the cloud, passwords, codes and cookies go into a one-time sign-in page, never the chat. Telegram needs an app ID and hash from [my.telegram.org](https://my.telegram.org).
 
-```bash
-prototype/.state/venv/bin/python prototype/scripts/login_phone.py +447700900123
-```
-
-```bash
-prototype/.state/venv/bin/python prototype/scripts/roundtrip.py "Hi from the agent"
-```
-
-Details in [prototype/README.md](prototype/README.md).
 </details>
+
+<details>
+<summary>The 20 tools</summary>
+
+| Group | Tools |
+|---|---|
+| Accounts | `networks_list`, `accounts_list`, `account_login_start`, `account_login_status`, `account_login_submit`, `account_logout` |
+| Chats | `chats_list`, `chats_search`, `chat_info`, `groups_list`, `group_members` |
+| Messages | `messages_read`, `messages_search`, `messages_send`, `messages_reply`, `messages_react` |
+| Media | `media_download`, `media_send` |
+| Safety | `policy_status`, `audit_log` |
+
+</details>
+
+<details>
+<summary>Ban risk</summary>
 
 ![Ban risk by behavior, and our defaults](docs/ban-risk.png)
 
-**Spec:** [docs/SPEC.md](docs/SPEC.md) · **Status:** M0–M2 done: one binary, 10 networks (WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X and LINE by default; Signal and Slack with build tags), 20 MCP tools, policy gate, encrypted storage. **Next:** live tests ([checklist](docs/TESTING-M2.md)), packaging (M3). Build: [docs/BUILDING.md](docs/BUILDING.md).
+</details>
 
-**Linking accounts:** WhatsApp, Telegram, Signal, Google Messages and LINE link by QR or a code on the phone. For LinkedIn and X, when a Chromium-based browser (Chrome, Edge, Brave, Chromium or Vivaldi, or Arc on macOS) and a display are available, the local install opens a window on the network's own sign-in page; sign in as usual and the window closes itself. SSO and 2FA in that window still need testing on real accounts. Without one, or in remote mode, LinkedIn uses email and password sign-in, and X asks for its session cookies in a one-use form (X's password sign-in needs a browser). Messenger and Instagram still link with browser cookies for now. Slack is left out of the default build for now: its browser sign-in has not passed a live test ([docs/BUILDING.md](docs/BUILDING.md#slack)). Details: [docs/TESTING-M2.md](docs/TESTING-M2.md).
+## Status
 
-<sub>WhatsApp logo: Wikimedia Commons (trademark of Meta). PostgreSQL elephant: PostgreSQL License. Device frames from [eito.me/ui](https://eito.me/ui), icons from [eito.me/icons](https://eito.me/icons). Diagrams are generated by [docs/diagrams](docs/diagrams).</sub>
+Done: one binary, 8 networks, 20 tools, policy gate, encrypted storage, cloud mode. Next: live tests on every network ([checklist](docs/TESTING-M2.md)) and packaging.
+
+Docs: [SPEC](docs/SPEC.md) · [BUILDING](docs/BUILDING.md) · [REMOTE](docs/REMOTE.md) · [RELEASING](docs/RELEASING.md) · [TESTING](docs/TESTING-M2.md)
+
+<sub>Messaging app logos: [Simple Icons](https://simpleicons.org) (CC0); trademarks of their owners. MacBook frame from [eito.me/ui/macbook-mock](https://eito.me/ui/macbook-mock), icons from [eito.me/icons](https://eito.me/icons). Diagrams are generated by [docs/diagrams](docs/diagrams).</sub>

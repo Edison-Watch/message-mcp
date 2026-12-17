@@ -1,10 +1,11 @@
 # Diagram generator
 
-`architecture.py` writes `architecture.html` (inline SVG plus HTML device mockups);
-`render.js` screenshots it to `docs/architecture.png` with Playwright at 2x (`node render.js`).
+`architecture.py` writes the README overview images (`architecture`, `local`, `cloud`)
+as HTML; `render.js` screenshots each to `docs/<name>.png` with Playwright at 2x. Shared drawing
+helpers are in `panel_kit.py`; `macbook.py` ports the frame from eito.me/ui/macbook-mock; messaging app logos are in `icons/brands/` (Simple Icons, CC0); the message-mcp logo is `sealgate/message-mcp.svg` (`mm_logo` in `panel_kit.py`), the same file the SealGate catalog uses.
 
 ```bash
-cd docs/diagrams && python3 architecture.py && node render.js
+cd docs/diagrams && python3 architecture.py && while read -r n w h; do node render.js "$n" "$w" "$h" || exit $?; done < overview.sizes
 ```
 
 - Palette: Baseline Black `#000000`, Graphene Grey `#9BA4A6`, Core Cyan `#C3FFFD`,
@@ -17,5 +18,5 @@ cd docs/diagrams && python3 architecture.py && node render.js
 README panels (`roundtrip`, `quickstart`, `policy`, `ban-risk`) come from `panels.py`:
 
 ```bash
-cd docs/diagrams && python3 panels.py && while read n w h; do node render.js $n $w $h; done < panels.sizes
+cd docs/diagrams && python3 panels.py && while read -r n w h; do node render.js "$n" "$w" "$h" || exit $?; done < panels.sizes
 ```

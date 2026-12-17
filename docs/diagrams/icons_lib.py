@@ -24,6 +24,7 @@ SYM={
 'tunnel':'<path d="M3 20V12a9 9 0 0 1 18 0v8"/><path d="M7 20v-8a5 5 0 0 1 10 0v8"/><path d="M2 20h20"/>',
 'qr':'<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3M21 14v7h-4M14 21v-3"/>',
 'moon':'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+'bubble':'<path d="M4 4.5h16v11.5H10l-6 4.5z"/><path d="M8 9h8M8 12.5h5"/>',
 'phone':'<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
 }
 defs="".join(f'<symbol id="i-{k}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{v}</symbol>' for k,v in SYM.items())
