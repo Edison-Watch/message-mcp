@@ -16,9 +16,6 @@ const { version } = require("../package.json");
 
 const PLATFORMS = { darwin: "darwin", linux: "linux", win32: "windows" };
 const ARCHES = { x64: "amd64", arm64: "arm64" };
-// What releases build for now (.github/workflows/build.yml). Add a platform
-// here when its build is back.
-const RELEASED = new Set(["linux-amd64"]);
 
 function fail(msg) {
   process.stderr.write(`message-mcp: ${msg}\n`);
@@ -40,10 +37,7 @@ async function download(url) {
 async function ensureBinary() {
   const goos = PLATFORMS[process.platform];
   const goarch = ARCHES[process.arch];
-  if (!goos || !goarch || !RELEASED.has(`${goos}-${goarch}`)) {
-    fail(`no prebuilt binary for ${process.platform}/${process.arch}: releases are built for Linux x86-64 only. ` +
-      "Build from source: https://github.com/Edison-Watch/message-mcp/blob/main/docs/BUILDING.md");
-  }
+  if (!goos || !goarch) fail(`no prebuilt binary for ${process.platform}/${process.arch}`);
   const variant = (process.env.MESSAGE_MCP_VARIANT || "full").toLowerCase();
   if (variant !== "full" && variant !== "lite") fail(`MESSAGE_MCP_VARIANT must be "full" or "lite", not "${variant}"`);
   const prefix = variant === "lite" ? "message-mcp-lite" : "message-mcp";
