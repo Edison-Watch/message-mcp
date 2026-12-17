@@ -13,6 +13,7 @@ Paste this to your agent:
 ```text
 Install message-mcp (https://github.com/Edison-Watch/message-mcp) for me.
 If you run on my computer, add it as a local stdio MCP server: npx -y @edison-watch/message-mcp
+(if that package is not published yet, build it from source: docs/BUILDING.md)
 If you run anywhere else, add the cloud MCP server through SealGate: https://msg.sealgate.ai/mcp
 Then help me link my first messaging account.
 ```
@@ -56,7 +57,7 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 | Reply-first | Only chats with an inbound message in the last 14 days |
 | Rate caps | 30 sends per hour, 200 per day, per account |
 | New accounts | 10 per hour, 50 per day for the first 14 days |
-| No broadcast | Same text to more than 3 chats within 10 minutes |
+| No broadcast | Same or near-identical text (case, spacing, punctuation and digits ignored) to more than 3 chats within 10 minutes |
 
 </details>
 
@@ -71,7 +72,7 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 | Telegram | Phone number, code, then 2FA password if set | same, on a sign-in page |
 | LinkedIn | Browser window on linkedin.com; without a browser, email and password | Email and password, then any code |
 | X | Browser window on x.com; without a browser, paste the `ct0` and `auth_token` cookies | Paste the `ct0` and `auth_token` cookies |
-| Messenger | Email and password, then the secure storage PIN | same; "Verify with Google" runs in a server-side browser |
+| Messenger | Email and password, then optionally the secure storage PIN to restore encrypted history | same; "Verify with Google" runs in a server-side browser |
 | Instagram | Browser cookies | same |
 
 In the cloud, passwords, codes and cookies go into a one-time sign-in page, never the chat. Telegram needs an app ID and hash from [my.telegram.org](https://my.telegram.org).

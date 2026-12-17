@@ -16,7 +16,12 @@ CHASSIS = {
 }
 
 
-def macbook(left, top, width, screen, chassis="spaceblack", uid="mb"):
+import itertools
+_UIDS = itertools.count(1)
+
+
+def macbook(left, top, width, screen, chassis="spaceblack", uid=None):
+    uid = uid or f"mb{next(_UIDS)}"  # unique SVG ids per frame on one page
     s = width / DEVICE_W
     c = CHASSIS[chassis]
     cx, nr, nd, ti, br = BASE_W / 2, 54, 11, 46, 11

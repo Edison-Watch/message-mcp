@@ -5,7 +5,7 @@ as HTML; `render.js` screenshots each to `docs/<name>.png` with Playwright at 2x
 helpers are in `panel_kit.py`; `macbook.py` ports the frame from eito.me/ui/macbook-mock; messaging app logos are in `icons/brands/` (Simple Icons, CC0); the message-mcp logo is `sealgate/message-mcp.svg` (`mm_logo` in `panel_kit.py`), the same file the SealGate catalog uses.
 
 ```bash
-cd docs/diagrams && python3 architecture.py && while read n w h; do node render.js $n $w $h; done < overview.sizes
+cd docs/diagrams && python3 architecture.py && while read -r n w h; do node render.js "$n" "$w" "$h" || exit $?; done < overview.sizes
 ```
 
 - Palette: Baseline Black `#000000`, Graphene Grey `#9BA4A6`, Core Cyan `#C3FFFD`,
@@ -18,5 +18,5 @@ cd docs/diagrams && python3 architecture.py && while read n w h; do node render.
 README panels (`roundtrip`, `quickstart`, `policy`, `ban-risk`) come from `panels.py`:
 
 ```bash
-cd docs/diagrams && python3 panels.py && while read n w h; do node render.js $n $w $h; done < panels.sizes
+cd docs/diagrams && python3 panels.py && while read -r n w h; do node render.js "$n" "$w" "$h" || exit $?; done < panels.sizes
 ```
