@@ -29,7 +29,7 @@ The agent picks for you: local when it runs on your computer, cloud when it runs
 </tr>
 <tr>
 <td valign="top">Runs on your computer<br>Just you, from your home IP<br>Runs while your MCP client is open</td>
-<td valign="top">Runs on a hosted server, or <a href="docs/REMOTE.md">host your own</a><br>Many users, each kept apart, one static IP<br>Always on</td>
+<td valign="top">Runs on a hosted server, or <a href="docs/REMOTE.md">host your own</a><br>Many users, each kept apart, one outbound IP (static when configured)<br>Always on</td>
 </tr>
 <tr>
 <td valign="top">Add to your MCP client (stdio):<br><code>npx -y @edison-watch/message-mcp</code><br>or <code>brew install message-mcp</code></td>
@@ -69,8 +69,8 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 | Google Messages | QR from the phone app | same |
 | LINE | QR from the phone app (or email, password and PIN) | same |
 | Telegram | Phone number, code, then 2FA password if set | same, on a sign-in page |
-| LinkedIn | Browser window on linkedin.com | Email and password, then any code |
-| X | Browser window on x.com | Paste the `ct0` and `auth_token` cookies |
+| LinkedIn | Browser window on linkedin.com; without a browser, email and password | Email and password, then any code |
+| X | Browser window on x.com; without a browser, paste the `ct0` and `auth_token` cookies | Paste the `ct0` and `auth_token` cookies |
 | Messenger | Email and password, then the secure storage PIN | same; "Verify with Google" runs in a server-side browser |
 | Instagram | Browser cookies | same |
 
