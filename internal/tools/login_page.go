@@ -26,7 +26,10 @@ import (
 func renderPage(w http.ResponseWriter, code int, v pageView) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	v.Brand = Brand
+	v.Brand, v.Badge, v.Logo = Brand, sealGateBadge, networkLogos[v.NetworkID]
+	if v.Account == "" {
+		v.Account = v.Network
+	}
 	_ = loginPageTpl.Execute(w, v)
 }
 
@@ -50,38 +53,47 @@ var loginPageTpl = template.Must(template.New("login").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="3">{{end}}
 <title>Connect {{.Network}} · {{.Brand}}</title>
 <style>
-body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f3f4f6;color:#111827;margin:0;padding:24px}
-main{max-width:400px;margin:8vh auto;background:#fff;border-radius:12px;padding:28px;box-shadow:0 1px 3px #0002}
-.brand{font-size:13px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#6b7280;margin:0 0 4px}
-h1{font-size:20px;margin:0 0 16px}
+:root{color-scheme:light dark;--bg:#f3f4f6;--card:#fff;--text:#111827;--muted:#6b7280;--line:#d1d5db;--field:#fff;--soft:#f3f4f6;
+--btn:#111827;--btn-text:#fff;--alt:#e5e7eb;--err-bg:#fdecea;--err:#8a1c12;--ok-bg:#e7f6ec;--ok:#14532d;--note-bg:#fef3c7;--note:#78350f;--shadow:#0002}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0d12;--card:#161a22;--text:#e5e7eb;--muted:#9ca3af;--line:#374151;--field:#0f131a;--soft:#0f131a;
+--btn:#e5e7eb;--btn-text:#111827;--alt:#273042;--err-bg:#3b1512;--err:#fca5a5;--ok-bg:#0f2a1a;--ok:#86efac;--note-bg:#3a2a08;--note:#fcd34d;--shadow:#0008}}
+body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);margin:0;padding:24px}
+main{max-width:400px;margin:8vh auto;background:var(--card);border-radius:12px;padding:28px;box-shadow:0 1px 3px var(--shadow)}
+.logo{position:relative;width:56px;height:56px;margin:0 auto 12px}
+.logo svg,.logo>img{display:block;width:56px;height:56px;margin:0}
+.logo>img{border-radius:12px}
+.logo .badge{position:absolute;right:-7px;bottom:-7px;width:28px;height:28px;border-radius:7px;border:2px solid var(--card);background:#000;margin:0}
+.brand{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 4px;text-align:center}
+h1{font-size:20px;margin:0 0 20px;text-align:center}
 p{margin:0 0 16px;white-space:pre-line}
 label{display:block;font-weight:600;margin:0 0 6px}
-input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;margin:0 0 4px}
-small{display:block;color:#6b7280;margin:0 0 14px}
+input,select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;margin:0 0 4px;background:var(--field);color:var(--text)}
+small{display:block;color:var(--muted);margin:0 0 14px}
 .field{margin:0 0 14px}
-button{width:100%;font:inherit;font-weight:600;padding:11px;border:0;border-radius:8px;background:#111827;color:#fff;cursor:pointer;margin-top:6px}
-.alt{background:#e5e7eb;color:#111827}
-a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:11px;border-radius:8px;background:#fff;color:#111827;border:1px solid #d1d5db;margin:0 0 16px}
+button{width:100%;font:inherit;font-weight:600;padding:11px;border:0;border-radius:8px;background:var(--btn);color:var(--btn-text);cursor:pointer;margin-top:6px}
+.alt{background:var(--alt);color:var(--text)}
+a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;padding:11px;border-radius:8px;background:var(--card);color:var(--text);border:1px solid var(--line);margin:0 0 16px}
 ol{margin:0 0 16px;padding-left:20px}li{margin:0 0 8px}
-code{font:13px ui-monospace,monospace;background:#f3f4f6;padding:1px 4px;border-radius:4px;word-break:break-all}
-.err{background:#fdecea;color:#8a1c12;border-radius:8px;padding:10px 12px}
-.ok{background:#e7f6ec;color:#14532d;border-radius:8px;padding:10px 12px}
+code{font:13px ui-monospace,monospace;background:var(--soft);padding:1px 4px;border-radius:4px;word-break:break-all}
+.err{background:var(--err-bg);color:var(--err);border-radius:8px;padding:10px 12px}
+.ok{background:var(--ok-bg);color:var(--ok);border-radius:8px;padding:10px 12px}
 .code{font:600 28px ui-monospace,monospace;letter-spacing:4px;text-align:center}
-.muted{color:#6b7280;font-size:14px}
-.note{background:#fef3c7;color:#78350f;border-radius:8px;padding:10px 12px;font-size:15px}
+.muted{color:var(--muted);font-size:14px}
+.note{background:var(--note-bg);color:var(--note);border-radius:8px;padding:10px 12px;font-size:15px}
 img,audio{display:block;max-width:100%;margin:0 auto 14px}
 .screen{position:relative;margin:0 -12px 12px}
-.addr{font:14px system-ui,-apple-system,sans-serif;color:#111827;background:#f3f4f6;border:1px solid #d1d5db;border-bottom:0;border-radius:8px 8px 0 0;padding:6px 10px;margin:0 -12px;min-height:18px}
+.addr{font:14px system-ui,-apple-system,sans-serif;color:var(--text);background:var(--soft);border:1px solid var(--line);border-bottom:0;border-radius:8px 8px 0 0;padding:6px 10px;margin:0 -12px;min-height:18px}
 .addr+.screen img{border-radius:0 0 8px 8px}
-.screen img{width:100%;height:auto;aspect-ratio:{{.ScreenW}}/{{.ScreenH}};border:1px solid #d1d5db;border-radius:8px;cursor:pointer;touch-action:pan-x;background:#fff;margin:0}
-.screen img.typing{outline:2px solid #111827}
+.screen img{width:100%;height:auto;aspect-ratio:{{.ScreenW}}/{{.ScreenH}};border:1px solid var(--line);border-radius:8px;cursor:pointer;touch-action:pan-x;background:#fff;margin:0}
+.screen img.typing{outline:2px solid var(--text)}
 .screen textarea{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;resize:none}
 </style></head><body><main>
+<div class="logo">{{if .Logo}}{{.Logo}}<img class="badge" alt="" src="{{.Badge}}">{{else}}<img alt="" src="{{.Badge}}">{{end}}</div>
 <p class="brand">{{.Brand}}</p>
 <h1>Connect your {{.Network}} account</h1>
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 {{if .Done}}<p class="ok">{{.Message}}</p>
-{{else if .Failed}}<p>Ask your assistant to start signing in again.</p>
+{{else if .Failed}}<p>Ask your agent to start signing in again.</p>
 {{else}}
 {{if .Message}}<p>{{.Message}}</p>{{end}}
 {{if .Note}}<p class="note">{{.Note}}</p>{{end}}
@@ -106,7 +118,7 @@ img,audio{display:block;max-width:100%;margin:0 auto 14px}
 <button type="submit" class="alt">{{.GoBackLabel}}</button></form>{{end}}
 {{if .Refresh}}<p class="muted">This page updates by itself.</p>{{end}}
 {{end}}
-<p class="muted">Your agent never sees your credentials. What you enter here goes only to {{.Brand}}, which signs in to {{.Network}} for you.</p>
+<p class="muted">Your agent never sees your {{.Account}} credentials.</p>
 </main></body></html>`))
 
 // FormHost mounts credential forms on a public router (remote mode).
@@ -286,7 +298,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 			return
 		}
 		if page.ctx.Err() != nil {
-			http.Error(w, "This sign-in link is closed. Ask your assistant to start again.", http.StatusGone)
+			http.Error(w, "This sign-in link is closed. Ask your agent to start again.", http.StatusGone)
 			return
 		}
 		if sub, ok := strings.CutPrefix(r.URL.Path, path); ok && strings.HasPrefix(sub, "/") {
@@ -382,7 +394,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 				if err != nil && !errors.Is(err, errStepChanged) {
 					ls.logFailure("The sign-in was canceled", err, nil)
 					page.closeSoon()
-					render(w, http.StatusBadRequest, pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."})
+					render(w, http.StatusBadRequest, pageView{Network: ls.net.Name, NetworkID: ls.net.ID, Account: ls.net.AccountName, Failed: true, Error: "This sign-in was canceled."})
 					return
 				}
 				http.Redirect(w, r, path, http.StatusSeeOther)
@@ -428,7 +440,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 			ls.mu.Unlock()
 			if err != nil {
 				if !v.Failed { // the login was canceled or moved on under us
-					v = pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."}
+					v = pageView{Network: ls.net.Name, NetworkID: ls.net.ID, Account: ls.net.AccountName, Failed: true, Error: "This sign-in was canceled."}
 				}
 				page.closeSoon()
 				render(w, http.StatusBadRequest, v)
@@ -591,9 +603,13 @@ type pageView struct {
 	// Screen shows it.
 	StartBrowser     string
 	Screen           bool
-	AddressBar       bool   // show the site the browser is on above the screen
-	Note             string // the network's PageNote
-	Brand            string // the product name; render sets it
+	AddressBar       bool          // show the site the browser is on above the screen
+	Note             string        // the network's PageNote
+	NetworkID        string        // picks the logo
+	Account          string        // what the user's credentials are for; render defaults it to Network
+	Brand            string        // the product name; render sets it
+	Logo             template.HTML // the network's logo; render sets it
+	Badge            template.URL  // SealGate's mark; render sets it
 	ScreenAlt        string
 	ScreenW, ScreenH int
 	Script           string
@@ -616,7 +632,7 @@ type attachmentView struct {
 
 // view renders the session's current state for the sign-in page. Caller holds ls.mu.
 func (ls *loginSession) view() pageView {
-	v := pageView{Network: ls.net.Name, Nonce: ls.nonce, Button: "Continue", GoBackLabel: "Try another way", Error: ls.notice,
+	v := pageView{Network: ls.net.Name, NetworkID: ls.net.ID, Account: ls.net.AccountName, Nonce: ls.nonce, Button: "Continue", GoBackLabel: "Try another way", Error: ls.notice,
 		ScreenW: browserWidth, ScreenH: browserHeight, Note: ls.net.PageNote}
 	step := ls.step
 	if ls.err == nil && !ls.verifying {
@@ -632,13 +648,13 @@ func (ls *loginSession) view() pageView {
 	case ls.err != nil:
 		v.Failed, v.Error = true, ls.err.Error()
 	case ls.verifying:
-		v.Message, v.Refresh = "Checking with "+ls.net.Name+"…", true
+		v.Message, v.Refresh = "Checking with "+ls.account()+"…", true
 	case step == nil:
 		v.Message, v.Refresh = "Starting…", true
 	case step.Type == bridgev2.LoginStepTypeComplete:
-		v.Done, v.Message = true, "Your account is linked. You can close this tab and go back to your assistant."
+		v.Done, v.Message = true, "Your account is linked. You can close this tab and go back to your agent."
 		if step.CompleteParams != nil && step.CompleteParams.UserLogin != nil && step.CompleteParams.UserLogin.RemoteName != "" {
-			v.Message = "Linked as " + step.CompleteParams.UserLogin.RemoteName + ". You can close this tab and go back to your assistant."
+			v.Message = "Linked as " + step.CompleteParams.UserLogin.RemoteName + ". You can close this tab and go back to your agent."
 		}
 	case step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && !step.CookiesParams.JSRequired:
 		v.Message = fmt.Sprintf("Sign in at %s in another tab. Use your browser's developer tools to copy the values below from its cookies.", step.CookiesParams.URL)
@@ -653,13 +669,23 @@ func (ls *loginSession) view() pageView {
 		}
 	case step.Type == bridgev2.LoginStepTypeUserInput && step.UserInputParams != nil:
 		v.Message = fmt.Sprint(step.Instructions)
+		if rest, hid := hideInstructions(v.Message, ls.net.HiddenInstructions); hid {
+			v.Message = ""
+			if rest != "" && v.Error == "" {
+				v.Error = rest
+			}
+		}
 		for _, a := range step.UserInputParams.Attachments {
 			if av, ok := attachmentFor(a); ok {
 				v.Attachments = append(v.Attachments, av)
 			}
 		}
 		for _, f := range step.UserInputParams.Fields {
-			v.Fields = append(v.Fields, fieldFor(f))
+			fv := fieldFor(f)
+			if label := ls.net.FieldLabels[f.ID]; label != "" {
+				fv.Label = label
+			}
+			v.Fields = append(v.Fields, fv)
 			if f.Type == bridgev2.LoginInputFieldType2FACode {
 				v.GoBackLabel = "Didn't get a code? Try another way"
 			}
@@ -679,9 +705,34 @@ func (ls *loginSession) view() pageView {
 			v.Message = "Waiting for you to confirm in the " + ls.net.Name + " app…"
 		}
 	default:
-		v.Failed, v.Error = true, "This sign-in step can't be completed here. Ask your assistant to try another sign-in method."
+		v.Failed, v.Error = true, "This sign-in step can't be completed here. Ask your agent to try another sign-in method."
 	}
 	return v
+}
+
+// account names what the user signs in with: the network's AccountName, or
+// its name.
+func (ls *loginSession) account() string {
+	if ls.net.AccountName != "" {
+		return ls.net.AccountName
+	}
+	return ls.net.Name
+}
+
+// hideInstructions removes the hidden sentences from a step's instructions.
+// hid says whether any was there; rest is what is left, trimmed.
+func hideInstructions(instructions string, hidden []string) (rest string, hid bool) {
+	rest = instructions
+	for _, h := range hidden {
+		if h != "" && strings.Contains(rest, h) {
+			rest, hid = strings.Replace(rest, h, "", 1), true
+		}
+	}
+	rest = strings.TrimSpace(rest)
+	if strings.HasSuffix(rest, "..") { // "{error}. " after an error that ended in a full stop
+		rest = rest[:len(rest)-1]
+	}
+	return rest, hid
 }
 
 func fieldFor(f bridgev2.LoginInputDataField) fieldView {
@@ -831,9 +882,9 @@ func (ls *loginSession) redirectView(v pageView, step *bridgev2.LoginStep, f bri
 	if strings.Contains(strings.ToLower(step.StepID), "google") || strings.Contains(step.CookiesParams.URL, "accounts.google.com") {
 		provider = "Google"
 	}
-	v.Message = ls.net.Name + " wants you to confirm it's you with " + provider + "."
+	v.Message = ls.account() + " wants you to confirm it's you with " + provider + "."
 	if ls.providerRequired {
-		v.Message = ls.net.Name + " asks this account to confirm it's you with " + provider + "."
+		v.Message = ls.account() + " asks this account to confirm it's you with " + provider + "."
 		v.CanGoBack = false
 	}
 	if instr := fmt.Sprint(step.Instructions); strings.Contains(instr, ". ") {
@@ -846,8 +897,7 @@ func (ls *loginSession) redirectView(v pageView, step *bridgev2.LoginStep, f bri
 	if cloudBrowserAvailable() {
 		// The app-webview step runs in a browser on the server, shown here.
 		if ls.cloud != nil && ls.cloud.alive() {
-			v.Message = "Sign in to " + provider + " in the window below. It's a browser on your " + Brand + " server, so " +
-				ls.net.Name + " gets the confirmation directly. Click to type; pasting works too."
+			v.Message = "Sign in to " + provider + " in the window below. Click it to type; pasting works too."
 			v.Screen, v.ScreenAlt = true, provider+" sign-in"
 			return v
 		}

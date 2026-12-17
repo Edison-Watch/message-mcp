@@ -93,13 +93,10 @@ func siteName(raw string) string {
 func (ls *loginSession) siteView(v pageView, step *bridgev2.LoginStep) pageView {
 	site := siteName(step.CookiesParams.URL)
 	if ls.cloud != nil && ls.cloud.alive() {
-		v.Message = "This is " + site + " itself, open in a browser on your " + Brand + " server. Sign in the way you normally do. " +
-			"This page moves on by itself once you're in. Click the page to type; pasting works too."
 		v.Screen, v.AddressBar, v.ScreenAlt = true, true, site+" sign-in"
 		return v
 	}
-	v.Message = "Sign in on " + site + "'s own page. It opens here, in a browser that runs on your " + Brand + " server, " +
-		"so you sign in exactly as you would on " + site + ". What you type goes to " + site + " through that browser and isn't kept."
+	v.Message = "Sign in on " + site + "'s own page, which opens here."
 	v.StartBrowser = "Continue to " + site
 	return v
 }
