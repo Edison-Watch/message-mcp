@@ -74,7 +74,7 @@ class CheckConnectionTest(unittest.TestCase):
         driver["run_check"](tool, options(login_id="new"))
         self.assertEqual(tool.call_args_list, [
             call("accounts_list", {}), call("accounts_list", {}),
-            call("chats_list", {"network": "linkedin", "login_id": "new", "limit": 5}),
+            call("chats_list", {"network": "linkedin", "login_id": "new", "exclusive_only": True, "limit": 5}),
             call("messages_read", {"chat_id": "example", "limit": 1}),
         ])
         self.assertNotIn("private-", str(output.call_args_list))

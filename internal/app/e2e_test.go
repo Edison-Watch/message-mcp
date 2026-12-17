@@ -553,6 +553,29 @@ func TestSharedHistoryRequiresMembership(t *testing.T) {
 	if !strings.HasPrefix(h.ok("chats_list", args), "No chats yet.") {
 		t.Fatal("shared room visible to non-member")
 	}
+	if _, failed := h.call("chats_list", map[string]any{"exclusive_only": true}); !failed {
+		t.Fatal("accepted exclusive_only without a login")
+	}
+	// The newest room is shared. Filtering after limit=1 would return nothing.
+	h.fakes["alpha"].Receive(a, "older", "friend", "Friend", "hello", nil, false)
+	older := h.chatOn("alpha", "Chat older")
+	if err := h.nets["alpha"].MC.Store.PutEvent(h.ctx, &event.Event{
+		ID: "$shared", RoomID: p.MXID, Sender: "@friend:alpha.mcp.local",
+		Timestamp: time.Now().Add(time.Minute).UnixMilli(), Type: event.EventMessage,
+		Content: event.Content{Parsed: &event.MessageEventContent{MsgType: event.MsgText, Body: "newer"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	args["login_id"], args["limit"] = "first", 1
+	rows = decode[[]map[string]string](t, h.ok("chats_list", args))
+	if len(rows) != 1 || rows[0]["chat_id"] != p.MXID.String() {
+		t.Fatal("expected the shared room first")
+	}
+	args["exclusive_only"] = true
+	rows = decode[[]map[string]string](t, h.ok("chats_list", args))
+	if len(rows) != 1 || rows[0]["chat_id"] != older.ID || rows[0]["login_scope"] != "exclusive" {
+		t.Fatalf("shared room hid older account history: %+v", rows)
+	}
 }
 
 func TestReadOneAfterReactions(t *testing.T) {

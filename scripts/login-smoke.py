@@ -59,7 +59,8 @@ def check_connection(tool, network, login_id, read, *, fresh=False):
         if state == "CONNECTED":
             if not read:
                 return
-            chats = tool("chats_list", {"network": network, "login_id": login_id, "limit": 5})
+            # Filter before limiting so newer shared rooms cannot hide this login's history.
+            chats = tool("chats_list", {"network": network, "login_id": login_id, "exclusive_only": True, "limit": 5})
             for chat in chats:
                 # Older binaries ignore the filter. Never open an unverified chat.
                 if chat.get("network") != network or chat.get("login_id") != login_id:

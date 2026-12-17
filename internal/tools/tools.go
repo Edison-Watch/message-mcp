@@ -227,6 +227,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 	netFilter := mcp.WithString("network", mcp.Description("Only this network"))
 	s.AddTool(mcp.NewTool("chats_list", mcp.WithDescription("List chats across all networks, most recently active first."),
 		mcp.WithString("login_id", mcp.Description("Only chats for this login from accounts_list. Requires network. Results indicate whether history is shared across logins.")),
+		mcp.WithBoolean("exclusive_only", mcp.Description("Only chats whose history belongs to this login alone. Requires login_id and network.")),
 		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")), netFilter), t.chatsList)
 	s.AddTool(mcp.NewTool("chats_search", mcp.WithDescription("Find chats whose name contains the query."),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Text to look for in chat names")),
@@ -459,6 +460,10 @@ func (t *Tools) chats(ctx context.Context, netID string, filter func(*bridgev2.P
 
 func (t *Tools) chatsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	netID, loginID := req.GetString("network", ""), req.GetString("login_id", "")
+	exclusive := req.GetBool("exclusive_only", false)
+	if exclusive && loginID == "" {
+		return errResult("exclusive_only requires login_id and network")
+	}
 	var filter func(*bridgev2.Portal) bool
 	if loginID != "" {
 		n := t.netByID(netID)
@@ -474,14 +479,17 @@ func (t *Tools) chatsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 		}
 		// Shared rooms have no receiver. Only include them when the bridge
 		// records this login as a participant.
-		memberships, err := n.Bridge.DB.UserPortal.GetAllForLogin(ctx, login.UserLogin)
-		if err != nil {
-			return nil, err
-		}
-		shared := make(map[networkid.PortalKey]bool)
-		for _, m := range memberships {
-			if m.Portal.Receiver == "" {
-				shared[m.Portal] = true
+		var shared map[networkid.PortalKey]bool
+		if !exclusive {
+			memberships, err := n.Bridge.DB.UserPortal.GetAllForLogin(ctx, login.UserLogin)
+			if err != nil {
+				return nil, err
+			}
+			shared = make(map[networkid.PortalKey]bool)
+			for _, m := range memberships {
+				if m.Portal.Receiver == "" {
+					shared[m.Portal] = true
+				}
 			}
 		}
 		filter = func(p *bridgev2.Portal) bool {
