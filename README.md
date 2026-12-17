@@ -13,7 +13,7 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 
 ![The hosted and on-device WhatsApp prototype: agent, mcp-gateway policy, Synapse and Postgres, static-IP hosted bridges, an outbound wsproxy tunnel, and a bridge on your Mac](docs/architecture-prototype.png)
 
-The first prototype, with WhatsApp as the example. The policy gate, static-IP hosting and running on your own computer still work this way. Synapse, Postgres, the separate bridges and the wsproxy tunnel are gone: message-mcp is now one binary with the bridges built in and encrypted SQLite storage.
+The first prototype, with WhatsApp as the example. The policy gate, static-IP hosting and running on your own computer still work this way. Synapse, Postgres, the separate bridges and the wsproxy tunnel are gone: message-mcp is now one binary with the bridges built in, and message content and media are encrypted at rest.
 
 </details>
 
@@ -65,7 +65,7 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 
 No unofficial client is ban-proof. Messaging apps ban accounts for how they behave, so message-mcp keeps your agent behaving like you:
 
-- **Your own IP.** Locally it sends from your home IP. In the cloud it sends from one outbound IP (static when configured), never through rotating proxies.
+- **Your own IP.** Locally it sends from your home IP. In the cloud it sends from one outbound IP (static when configured). Instagram and Messenger can instead go through a proxy you set in `MESSAGE_MCP_PROXY`; use one with a fixed IP, not a rotating one.
 - **A policy gate on every send.** It holds back the patterns that get accounts banned, and logs every send (`audit_log`).
 - **A slower start.** Newly linked accounts get lower limits for their first 14 days.
 
