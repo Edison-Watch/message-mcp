@@ -59,7 +59,10 @@ var registry = []Def{
 		// Email and password on a sign-in page we host, as the Messenger app
 		// signs in (Beeper does the same). Flow "facebook" instead opens
 		// facebook.com itself in the server's browser (SiteDomains).
-		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite", SiteDomains: facebookSites, PageNote: metaSignInNote},
+		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite", SiteDomains: facebookSites, PageNote: metaSignInNote,
+			AccountName: "Facebook", HiddenInstructions: []string{facebookCredentialsInstruction},
+			// Facebook takes a phone number too.
+			FieldLabels: map[string]string{"username": "Phone number or email address"}},
 		// Encrypted chats keep their history in Messenger's secure storage:
 		// sign-in asks for its PIN, and then loads that history.
 		PatchExample: messengerConfig, BackfillQueue: true, Proxied: true,
@@ -139,8 +142,11 @@ var facebookSites = []string{"facebook.com", "messenger.com", "fbcdn.net", "face
 
 // metaSignInNote prepares the user for the alert Meta sends about a new
 // sign-in. A user who answers "This wasn't me" gets the account locked.
-const metaSignInNote = "Facebook will see this as a sign-in from a new iPhone and may ask \"Was this you?\" in the Facebook app or by email. " +
-	"It was: that's SealGate Messages signing in for you. Tap \"Yes, it was me\", or Facebook may lock the account."
+const metaSignInNote = "The sign-in will appear to come from an iOS device. Select \"Yes, it was me\" if Facebook asks."
+
+// facebookCredentialsInstruction is what Messenger's sign-in says on its
+// email and password step; the page's heading already says it.
+const facebookCredentialsInstruction = "Enter your Facebook credentials. The Messenger network will only work with Facebook accounts."
 
 // messengerConfig turns on encrypted-history restore (without it, encrypted
 // chats, most recent ones, only get messages sent after sign-in), and sends

@@ -23,6 +23,17 @@ type Prefs struct {
 	// PageNote is shown on every step of the sign-in page, e.g. what the
 	// network will ask the user afterwards.
 	PageNote string
+	// AccountName names the account the user signs in with, where it differs
+	// from the network's name (Facebook, for Messenger).
+	AccountName string
+	// HiddenInstructions are sentences of the network's step instructions the
+	// sign-in page leaves out, because the page already says them. What is
+	// left of an instruction that had one is the network's error, e.g. "Wrong
+	// password. Enter your credentials.", and shows as one.
+	HiddenInstructions []string
+	// FieldLabels relabel the network's input fields on the sign-in page, by
+	// field ID.
+	FieldLabels map[string]string
 	// PasswordFlow is the default flow otherwise (remote mode, no browser).
 	PasswordFlow string
 	// PasswordNote replaces the network's note when PasswordFlow is the default.

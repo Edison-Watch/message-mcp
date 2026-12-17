@@ -143,7 +143,7 @@ func TestCanceledPageHasBrand(t *testing.T) {
 	rec := httptest.NewRecorder()
 	renderPage(rec, http.StatusBadRequest, pageView{Network: "Facebook Messenger", Failed: true, Error: "This sign-in was canceled."})
 	page := rec.Body.String()
-	for _, want := range []string{"Connect Facebook Messenger · SealGate Messages", `<p class="brand">SealGate Messages</p>`, "goes only to SealGate Messages, which"} {
+	for _, want := range []string{"Connect Facebook Messenger · SealGate Messages", `<p class="brand">SealGate Messages</p>`, "Your agent never sees your Facebook Messenger credentials."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q:\n%s", want, page)
 		}

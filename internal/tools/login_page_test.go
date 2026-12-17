@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
 	"github.com/mark3labs/mcp-go/mcp"
 	"go.mau.fi/util/l10n"
 
@@ -579,5 +580,65 @@ func TestGoogleJumpLeadsToMethodList(t *testing.T) {
 			strings.Contains(page, `class="err"`) || strings.Contains(page, "Try another way")) {
 			t.Fatalf("expected the Google step, without an error or a button Facebook already refused:\n%s", page)
 		}
+	}
+}
+
+// The page shows the network's logo with SealGate's mark in its corner, or
+// SealGate's mark alone for a network without one, and follows the user's
+// light or dark color scheme.
+func TestPageLogo(t *testing.T) {
+	render := func(id string) string {
+		rec := httptest.NewRecorder()
+		renderPage(rec, http.StatusOK, pageView{Network: "Net", NetworkID: id})
+		return rec.Body.String()
+	}
+	fb := render("messenger")
+	for _, want := range []string{`aria-label="Facebook"`, `<img class="badge" alt="" src="data:image/png;base64,`, "prefers-color-scheme:dark", "color-scheme:light dark"} {
+		if !strings.Contains(fb, want) {
+			t.Errorf("Messenger page lacks %q", want)
+		}
+	}
+	other := render("telegram")
+	if strings.Contains(other, "<svg") || strings.Contains(other, `class="badge"`) {
+		t.Error("a network without a logo got one")
+	}
+	if !strings.Contains(other, `<div class="logo"><img alt="" src="data:image/png;base64,`) {
+		t.Error("a network without a logo lacks SealGate's mark")
+	}
+}
+
+// A network's page can drop an instruction the page already gives (keeping
+// the error in front of it), relabel a field and name the account.
+func TestPageWording(t *testing.T) {
+	const hidden = "Enter your Facebook credentials. The Messenger network will only work with Facebook accounts."
+	view := func(instructions string) pageView {
+		ls := &loginSession{ctx: t.Context(), net: &Net{ID: "messenger", Name: "Facebook Messenger", Prefs: loginprefs.Prefs{
+			AccountName: "Facebook", HiddenInstructions: []string{hidden}, FieldLabels: map[string]string{"username": "Phone number or email address"}}},
+			step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, Instructions: l10n.Unlocalized(instructions), UserInputParams: &bridgev2.LoginUserInputParams{
+				Fields: []bridgev2.LoginInputDataField{{ID: "username", Name: l10n.Unlocalized("Username or email address"), Type: bridgev2.LoginInputFieldTypeUsername},
+					{ID: "password", Name: l10n.Unlocalized("Password"), Type: bridgev2.LoginInputFieldTypePassword}}}}}
+		return ls.view()
+	}
+	v := view(hidden)
+	if v.Message != "" || v.Error != "" {
+		t.Errorf("message %q, error %q; want neither", v.Message, v.Error)
+	}
+	if v.Fields[0].Label != "Phone number or email address" || v.Fields[1].Label != "Password" {
+		t.Errorf("labels %q, %q", v.Fields[0].Label, v.Fields[1].Label)
+	}
+	if v := view("The password you entered is incorrect. " + hidden); v.Message != "" || v.Error != "The password you entered is incorrect." {
+		t.Errorf("message %q, error %q; want only the error", v.Message, v.Error)
+	}
+	if v := view("Wrong password.. " + hidden); v.Error != "Wrong password." {
+		t.Errorf("error %q; want one full stop", v.Error)
+	}
+	if v := view("Enter the code."); v.Message != "Enter the code." || v.Error != "" {
+		t.Errorf("an instruction without a hidden sentence changed: %q, %q", v.Message, v.Error)
+	}
+	rec := httptest.NewRecorder()
+	v.Account = "Facebook"
+	renderPage(rec, http.StatusOK, v)
+	if !strings.Contains(rec.Body.String(), "Your agent never sees your Facebook credentials.") {
+		t.Error("the page doesn't name the account")
 	}
 }
