@@ -46,6 +46,13 @@ func setup(t *testing.T, gateCfg policy.Config) *harness { return setupMode(t, g
 // (forms on a public router, media as content).
 func setupMode(t *testing.T, gateCfg policy.Config, remoteMode bool) *harness {
 	t.Helper()
+	return setupProxied(t, gateCfg, remoteMode, false)
+}
+
+// setupProxied is setupMode where, with proxied, network alpha stands in for
+// a proxied network (Messenger, Instagram) behind the user's ProxyRoute.
+func setupProxied(t *testing.T, gateCfg policy.Config, remoteMode, proxied bool) *harness {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	dir := t.TempDir()
@@ -57,12 +64,17 @@ func setupMode(t *testing.T, gateCfg policy.Config, remoteMode bool) *harness {
 	for _, id := range []string{"alpha", "beta"} {
 		fake := fakenet.New(id, strings.ToUpper(id[:1])+id[1:])
 		def := networks.Def{ID: id, Name: fake.Name, Server: id + ".mcp.local", New: func() bridgev2.NetworkConnector { return fake }}
-		n, err := app.StartNetwork(ctx, def, dir, box, log)
+		n, err := app.StartNetwork(ctx, def, dir, box, nil, log)
 		if err != nil {
 			t.Fatalf("start %s: %v", id, err)
 		}
 		t.Cleanup(func() { n.Bridge.StopWithTimeout(2 * time.Second) })
 		h.fakes[id], h.nets[id] = fake, n
+		if proxied && id == "alpha" {
+			// Set after the start: the fake connector does not take a proxy,
+			// and the tools only read the bridge's config.
+			n.Proxied = true
+		}
 		nets = append(nets, n)
 	}
 	pdb, err := sql.Open("sqlite3", "file:"+filepath.Join(dir, "policy.db"))
@@ -75,6 +87,14 @@ func setupMode(t *testing.T, gateCfg policy.Config, remoteMode bool) *harness {
 	}
 	s := server.NewMCPServer("test", "0", server.WithToolCapabilities(false))
 	tl := tools.New(nets, gate, filepath.Join(dir, "exports"))
+	if proxied {
+		route, err := tools.NewProxyRoute(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.nets["alpha"].Bridge.Config.Proxy.URL = route.URL()
+		tl.SetProxyRoute(route)
+	}
 	if remoteMode {
 		tl.SetRemote(remote.NewForms("https://mcp.example.test"))
 	}

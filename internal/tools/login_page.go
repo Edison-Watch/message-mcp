@@ -512,6 +512,7 @@ func (ls *loginSession) startBrowser(ctx context.Context, step *bridgev2.LoginSt
 	returned := make(chan string, 1)
 	b, err := startCloudBrowser(ctx, browserOptions{
 		start:         step.CookiesParams.URL,
+		proxy:         ls.proxy,
 		allow:         providerPageAllowed,
 		allowResource: providerResourceAllowed,
 		catch:         providerError,

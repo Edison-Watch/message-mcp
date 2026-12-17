@@ -62,9 +62,18 @@ func startTenant(ctx context.Context, dir string, o tenantOpts, log zerolog.Logg
 		}
 	}()
 
+	proxy, err := tools.NewProxyRoute(dir)
+	if err != nil {
+		return nil, fmt.Errorf("proxy: %w", err)
+	}
+	if proxy.NeedsCountry() {
+		// Never the URL: it holds the proxy's password.
+		log.Info().Str("country", proxy.Country()).Str("proxy_session", proxy.Session()).Msg("User's proxy")
+	}
+
 	var nets []*tools.Net
 	for _, def := range o.defs {
-		n, err := app.StartNetwork(ctx, def, dir, o.box, log)
+		n, err := app.StartNetwork(ctx, def, dir, o.box, proxy, log)
 		if err != nil {
 			log.Err(err).Str("network", def.ID).Msg("Network failed to start; continuing without it")
 			continue
@@ -93,6 +102,7 @@ func startTenant(ctx context.Context, dir string, o tenantOpts, log zerolog.Logg
 
 	s := server.NewMCPServer("message-mcp", version, server.WithToolCapabilities(false))
 	t := tools.New(nets, gate, exportDir)
+	t.SetProxyRoute(proxy)
 	if o.forms != nil {
 		t.SetRemote(o.forms) // before Register: tool descriptions differ in remote mode
 	}

@@ -111,7 +111,7 @@ func (ls *loginSession) startSiteBrowser(ctx context.Context, step *bridgev2.Log
 	ls.notice = ""
 	domains := ls.net.SiteDomains
 	allow := func(u *url.URL) bool { return siteAllowed(domains, u) || captchaResource(u) }
-	b, err := startCloudBrowser(ctx, browserOptions{start: step.CookiesParams.URL, allow: allow, allowResource: allow})
+	b, err := startCloudBrowser(ctx, browserOptions{start: step.CookiesParams.URL, proxy: ls.proxy, allow: allow, allowResource: allow})
 	if err != nil {
 		return err
 	}

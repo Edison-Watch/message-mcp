@@ -72,6 +72,9 @@ var cloudBrowserAvailable = func() bool { return chromePath() != "" && chromeUse
 
 type browserOptions struct {
 	start string
+	// proxy is the user's proxy URL (ProxyRoute.URL); "" reads
+	// MESSAGE_MCP_PROXY as it is.
+	proxy string
 	// allow says which pages the browser may open, and allowResource what
 	// else they may load (scripts, images, XHR...; nil: the same as allow).
 	// Every request is checked before it leaves, and everything else is
@@ -105,7 +108,7 @@ type cloudBrowser struct {
 }
 
 func startCloudBrowser(parent context.Context, opts browserOptions) (*cloudBrowser, error) {
-	proxy, err := proxyFromEnv()
+	proxy, err := browserProxyFor(opts.proxy)
 	if err != nil {
 		// Never go around a proxy the operator set.
 		return nil, err
@@ -349,6 +352,20 @@ const ProxyEnv = "MESSAGE_MCP_PROXY"
 // and the user and password the proxy asks for, if any.
 type browserProxy struct{ server, user, pass string }
 
+// browserProxyFor reads the user's proxy URL, or ProxyEnv when that is "".
+func browserProxyFor(raw string) (*browserProxy, error) {
+	if raw == noCountryProxy {
+		return nil, errNoCountry
+	}
+	if raw != "" {
+		return parseBrowserProxy(raw)
+	}
+	return proxyFromEnv()
+}
+
+// errNoCountry: the browser would go around the proxy the operator set.
+var errNoCountry = errors.New("no country is saved for this user; restart account_login_start with the user's country")
+
 // proxyFromEnv reads ProxyEnv. Errors never repeat the URL, which may hold a
 // password.
 func proxyFromEnv() (*browserProxy, error) {
@@ -356,6 +373,15 @@ func proxyFromEnv() (*browserProxy, error) {
 	if raw == "" {
 		return nil, nil
 	}
+	if strings.Contains(raw, countryPlaceholder) {
+		// Only a user's ProxyRoute knows which country to fill in.
+		return nil, errNoCountry
+	}
+	return parseBrowserProxy(strings.ReplaceAll(raw, sessionPlaceholder, "shared0000"))
+}
+
+// parseBrowserProxy splits a proxy URL into what Chrome takes.
+func parseBrowserProxy(raw string) (*browserProxy, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
 		return nil, errors.New(ProxyEnv + " is not a proxy URL")

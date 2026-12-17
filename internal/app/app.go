@@ -99,8 +99,10 @@ func OpenDB(path string, log zerolog.Logger) (*dbutil.Database, error) {
 }
 
 // StartNetwork builds and starts one bridge. Errors are returned, not fatal:
-// one broken network must not take the others down.
-func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *secure.Box, log zerolog.Logger) (*tools.Net, error) {
+// one broken network must not take the others down. proxy is the user's
+// proxy (tools.ProxyRoute.URL) for a proxied network; nil keeps
+// MESSAGE_MCP_PROXY as it is.
+func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *secure.Box, proxy *tools.ProxyRoute, log zerolog.Logger) (*tools.Net, error) {
 	nlog := log.With().Str("network", def.ID).Logger()
 	db, err := OpenDB(filepath.Join(dataDir, def.ID+".db"), nlog.With().Str("component", "db").Logger())
 	if err != nil {
@@ -112,6 +114,10 @@ func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *se
 		_ = db.Close()
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	if def.Proxied && proxy != nil {
+		cfg.Proxy.URL = proxy.URL()
+		cfg.Bridge.Proxy = cfg.Proxy
+	}
 	mc := mcpbridge.New(mcpbridge.NewStore(db.RawDB, box), def.Server,
 		filepath.Join(dataDir, "media", def.ID), nlog.With().Str("component", "mcpbridge").Logger())
 	br := bridgev2.NewBridge(networkid.BridgeID(def.ID), db, nlog, &cfg.Bridge, mc, conn, commands.NewProcessor)
@@ -119,5 +125,5 @@ func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *se
 		_ = db.Close()
 		return nil, err
 	}
-	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, Prefs: def.Prefs, Bridge: br, MC: mc}, nil
+	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, Prefs: def.Prefs, Bridge: br, MC: mc, Proxied: def.Proxied}, nil
 }

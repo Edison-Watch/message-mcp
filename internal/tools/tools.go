@@ -48,6 +48,9 @@ type Net struct {
 	loginprefs.Prefs
 	Bridge *bridgev2.Bridge
 	MC     *mcpbridge.Connector
+	// Proxied: the network's connections go through the user's proxy
+	// (networks.Def.Proxied).
+	Proxied bool
 }
 
 type Tools struct {
@@ -61,7 +64,13 @@ type Tools struct {
 	remote   bool
 	// browser is a local Chromium-based browser used for sign-in windows, or "".
 	browser string
+	// proxy is this user's proxy; nil means MESSAGE_MCP_PROXY as it is.
+	proxy *ProxyRoute
 }
+
+// SetProxyRoute gives the tools this user's proxy. Call it before Register:
+// account_login_start asks for a country when the proxy needs one.
+func (t *Tools) SetProxyRoute(r *ProxyRoute) { t.proxy = r }
 
 // SetRemote switches the tools to remote mode (see FormHost). The server cannot
 // open windows on the user's machine, so browser sign-in is off.
@@ -196,6 +205,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 		mcp.WithDescription("Start linking an account. Returns the first login step. Networks:\n"+strings.Join(netLines, "\n")),
 		mcp.WithString("network", mcp.Required(), mcp.Description("Network ID: "+strings.Join(t.netIDs(), ", "))),
 		mcp.WithString("flow", mcp.Description("Login flow ID. Leave empty for the network's default flow, shown in networks_list.")),
+		t.countryParam(),
 	), t.loginStart)
 	s.AddTool(mcp.NewTool("account_login_submit",
 		mcp.WithDescription("Submit fields for a user-input login step. Enter cookies, passwords, verification codes and tokens only in the local login form."),
@@ -310,6 +320,10 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		t.login.stop()
 		t.login = nil
 	}
+	if res, err := t.useCountry(ctx, n, req.GetString("country", "")); res != nil || err != nil {
+		t.mu.Unlock()
+		return res, err
+	}
 	proc, err := n.Bridge.Network.CreateLogin(ctx, user, flow)
 	if err != nil {
 		t.mu.Unlock()
@@ -318,7 +332,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
 	// Connectors log through the context; without a logger their warnings vanish.
 	loginCtx = n.Bridge.Log.With().Str("login_network", n.ID).Logger().WithContext(loginCtx)
-	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser}
+	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser, proxy: t.browserProxy()}
 	ls := t.login
 	t.mu.Unlock()
 	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {

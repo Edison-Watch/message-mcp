@@ -21,11 +21,13 @@ import (
 // bridgev2 models every network's login as steps (user input, cookies,
 // display-and-wait, complete); we expose the current step to the agent.
 type loginSession struct {
-	net  *Net
-	mu   sync.Mutex
-	proc bridgev2.LoginProcess
-	step *bridgev2.LoginStep
-	err  error
+	net *Net
+	// proxy is the proxy URL for the server's sign-in browser ("": none).
+	proxy string
+	mu    sync.Mutex
+	proc  bridgev2.LoginProcess
+	step  *bridgev2.LoginStep
+	err   error
 	// op serializes all calls to the connector, including Cancel.
 	op     sync.Mutex
 	ctx    context.Context
