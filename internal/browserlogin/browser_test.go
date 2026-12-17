@@ -12,7 +12,6 @@ import (
 func TestBrowserEnv(t *testing.T) {
 	t.Setenv("MESSAGE_MCP_DATA_KEY", "dummy")
 	t.Setenv("message_mcp_proxy", "dummy")
-	t.Setenv("MESSAGE_MCP_BROWSER_TMPDIR", "/throwaway")
 	t.Setenv("TMPDIR", "/normal")
 	var temp bool
 	for _, v := range browserEnv() {

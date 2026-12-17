@@ -122,8 +122,8 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	live.starting.Add(1)
 	live.Unlock()
 	defer live.starting.Done()
-	// Smoke tests confine only throwaway profiles to their cleanup directory.
-	dir, err := os.MkdirTemp(os.Getenv("MESSAGE_MCP_BROWSER_TMPDIR"), profilePrefix)
+	// Use the same root as SweepStale, including during smoke tests.
+	dir, err := os.MkdirTemp("", profilePrefix)
 	if err != nil {
 		return nil, err
 	}

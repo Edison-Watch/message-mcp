@@ -21,6 +21,8 @@ import (
 
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 
 	"github.com/Edison-Watch/message-mcp/internal/app"
 	"github.com/Edison-Watch/message-mcp/internal/fakenet"
@@ -514,7 +516,7 @@ func TestChatsListForLogin(t *testing.T) {
 			rows := decode[[]map[string]string](t, h.ok("chats_list", map[string]any{
 				"network": "alpha", "login_id": login, "limit": limit,
 			}))
-			if len(rows) != 1 || rows[0]["chat_id"] != want || rows[0]["login_id"] != login {
+			if len(rows) != 1 || rows[0]["chat_id"] != want || rows[0]["login_id"] != login || rows[0]["login_scope"] != "exclusive" {
 				t.Fatalf("wrong account for %s: %+v", login, rows)
 			}
 		}
@@ -526,5 +528,53 @@ func TestChatsListForLogin(t *testing.T) {
 	}
 	if len(h.chats()) != 2 {
 		t.Fatal("unfiltered list must still include both accounts")
+	}
+}
+
+func TestSharedHistoryRequiresMembership(t *testing.T) {
+	h := setupMode(t, policy.DefaultConfig(), true)
+	a := h.link("alpha", "first")
+	h.link("alpha", "second")
+	p, err := a.Bridge.GetPortalByKey(h.ctx, networkid.PortalKey{ID: "shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.MXID = "!shared:alpha.mcp.local"
+	if err = p.Save(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	a.MarkInPortal(h.ctx, p)
+	args := map[string]any{"network": "alpha", "login_id": "first"}
+	rows := decode[[]map[string]string](t, h.ok("chats_list", args))
+	if len(rows) != 1 || rows[0]["login_scope"] != "shared" || rows[0]["chat_id"] != p.MXID.String() {
+		t.Fatalf("unexpected shared room: %+v", rows)
+	}
+	args["login_id"] = "second"
+	if !strings.HasPrefix(h.ok("chats_list", args), "No chats yet.") {
+		t.Fatal("shared room visible to non-member")
+	}
+}
+
+func TestReadOneAfterReactions(t *testing.T) {
+	h := setup(t, policy.DefaultConfig())
+	a := h.link("alpha", "first")
+	h.fakes["alpha"].Receive(a, "one", "friend", "Friend", "hello", nil, false)
+	chat := h.chatOn("alpha", "Chat one")
+	args := map[string]any{"chat_id": chat.ID, "limit": 1}
+	eventually(t, "message stored", func() bool {
+		return strings.Contains(h.ok("messages_read", args), "hello")
+	})
+	for _, eid := range []id.EventID{"$r1", "$r2", "$r3"} {
+		err := h.nets["alpha"].MC.Store.PutEvent(h.ctx, &event.Event{
+			ID: eid, RoomID: id.RoomID(chat.ID), Sender: "@friend:alpha.mcp.local",
+			Timestamp: time.Now().Add(time.Second).UnixMilli(), Type: event.EventReaction,
+			Content: event.Content{Parsed: &event.ReactionEventContent{}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(h.ok("messages_read", args), "hello") {
+		t.Fatal("reactions hid the newest message")
 	}
 }

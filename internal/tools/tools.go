@@ -226,7 +226,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 	// Chats
 	netFilter := mcp.WithString("network", mcp.Description("Only this network"))
 	s.AddTool(mcp.NewTool("chats_list", mcp.WithDescription("List chats across all networks, most recently active first."),
-		mcp.WithString("login_id", mcp.Description("Only chats for this login from accounts_list. Requires network.")),
+		mcp.WithString("login_id", mcp.Description("Only chats for this login from accounts_list. Requires network. Results indicate whether history is shared across logins.")),
 		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")), netFilter), t.chatsList)
 	s.AddTool(mcp.NewTool("chats_search", mcp.WithDescription("Find chats whose name contains the query."),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Text to look for in chat names")),
@@ -402,13 +402,15 @@ func (t *Tools) accountLogout(ctx context.Context, req mcp.CallToolRequest) (*mc
 // ---------- chats ----------
 
 type chatSummary struct {
-	ID       string `json:"chat_id"`
-	Network  string `json:"network"`
-	LoginID  string `json:"login_id,omitempty"`
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	LastTime string `json:"last_message_at,omitempty"`
-	ts       int64
+	ID         string `json:"chat_id"`
+	Network    string `json:"network"`
+	LoginID    string `json:"login_id,omitempty"`
+	LoginScope string `json:"login_scope,omitempty"`
+	shared     bool
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	LastTime   string `json:"last_message_at,omitempty"`
+	ts         int64
 }
 
 func chatType(p *bridgev2.Portal) string {
@@ -441,6 +443,7 @@ func (t *Tools) chats(ctx context.Context, netID string, filter func(*bridgev2.P
 				continue
 			}
 			c := chatSummary{ID: p.MXID.String(), Network: n.ID, Name: p.Name, Type: chatType(p), ts: activity[p.MXID]}
+			c.shared = p.Receiver == ""
 			if c.ts > 0 {
 				c.LastTime = time.UnixMilli(c.ts).Format(time.RFC3339)
 			}
@@ -491,8 +494,14 @@ func (t *Tools) chatsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	} else if len(chats) == 0 {
 		return mcp.NewToolResultText("No chats yet. They appear as messages arrive or history syncs."), nil
 	}
-	for i := range chats {
-		chats[i].LoginID = loginID
+	if loginID != "" {
+		for i := range chats {
+			chats[i].LoginID = loginID
+			chats[i].LoginScope = "exclusive"
+			if chats[i].shared {
+				chats[i].LoginScope = "shared"
+			}
+		}
 	}
 	return jsonResult(chats)
 }
@@ -674,6 +683,14 @@ func (t *Tools) messagesRead(ctx context.Context, req mcp.CallToolRequest) (*mcp
 			}
 		} else if len(msgs) < limit {
 			msgs = append(msgs, e)
+		}
+	}
+	// A burst of reactions can fill the whole event window. Keep the
+	// reaction annotations bounded, but still return the requested messages.
+	if len(msgs) < limit && len(evts) == limit*3 {
+		msgs, err = n.MC.Store.RecentEvents(ctx, p.MXID, []string{event.EventMessage.Type}, limit, before)
+		if err != nil {
+			return nil, err
 		}
 	}
 	var out []map[string]any

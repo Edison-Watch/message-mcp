@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -179,9 +180,7 @@ func checkRegularTab(t *testing.T, inbox string) {
 	if first["status"] != "waiting_for_user" || !strings.HasPrefix(link, "http://127.0.0.1:") || first["note"] != nil {
 		t.Fatalf("expected a regular tab plus local form: %v", first)
 	}
-	want := inbox
 	if inbox == "" {
-		want = link
 		ls.step = credentialsStep("Try again")
 	} else if first["browser_url"] != inbox {
 		t.Fatalf("expected inbox URL, got %v", first)
@@ -193,8 +192,26 @@ func checkRegularTab(t *testing.T, inbox string) {
 	for {
 		got, err := os.ReadFile(args)
 		if len(got) > 0 || time.Now().After(deadline) {
-			if err != nil || string(got) != want+"\n" {
+			if err != nil || strings.Count(string(got), "\n") != 1 {
 				t.Fatalf("browser arguments = %q, err = %v", got, err)
+			}
+			arg := strings.TrimSuffix(string(got), "\n")
+			if inbox != "" {
+				if arg != inbox {
+					t.Fatalf("wrong inbox URL: %q", arg)
+				}
+				break
+			}
+			file, err := url.Parse(arg)
+			if err != nil || file.Scheme != "file" || strings.Contains(arg, link) {
+				t.Fatal("expected a private redirect file in browser arguments")
+			}
+			body, err := os.ReadFile(file.Path)
+			if err != nil || !strings.Contains(string(body), "url="+link) {
+				t.Fatal("missing form redirect")
+			}
+			if info, err := os.Stat(file.Path); err != nil || info.Mode().Perm()&0077 != 0 {
+				t.Fatal("redirect file must be private")
 			}
 			break
 		}

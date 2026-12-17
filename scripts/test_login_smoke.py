@@ -23,6 +23,12 @@ class LoginSmokeTest(unittest.TestCase):
         self.assertNotIn("private", reason("messages_read", "private message"))
 
     @patch("builtins.print")
+    def test_login_failure_does_not_print_connector_details(self, output):
+        with self.assertRaisesRegex(SystemExit, "Login failed"):
+            driver["wait_for_login"](Mock(return_value={"status": "failed", "error": "private"}), {})
+        output.assert_not_called()
+
+    @patch("builtins.print")
     @patch("time.sleep")
     def test_method_choice_keeps_the_form_alive(self, sleep, _print):
         url = "http://127.0.0.1:12345/test"
@@ -55,14 +61,14 @@ def options(**kwargs):
 old = {"network": "linkedin", "login_id": "old", "state": "CONNECTED"}
 rejected = {"network": "linkedin", "login_id": "new", "state": "BAD_CREDENTIALS"}
 connected = dict(rejected, state="CONNECTED")
-chat = {"network": "linkedin", "login_id": "new", "chat_id": "example"}
+chat = {"network": "linkedin", "login_id": "new", "login_scope": "exclusive", "chat_id": "example"}
 
 
 @patch("builtins.print")
 class CheckConnectionTest(unittest.TestCase):
     def test_saved_account_read_is_scoped_and_private(self, output):
         tool = Mock(side_effect=[
-            [old, connected], [old, connected], [chat],
+            [old, connected], [old, connected], [dict(chat, login_scope="shared", chat_id="other"), chat],
             [{"message_id": "1", "text": "private-body", "from": "private-sender"}],
         ])
         driver["run_check"](tool, options(login_id="new"))
@@ -90,7 +96,7 @@ class CheckConnectionTest(unittest.TestCase):
         sleep.assert_called_once()
 
     def test_unscoped_and_wrong_account_chats_never_read(self, _print):
-        for candidate in (dict(chat, login_id="old"), {"chat_id": "other", "network": "linkedin"}):
+        for candidate in (dict(chat, login_id="old"), dict(chat, login_scope=None), {"chat_id": "other", "network": "linkedin"}):
             tool = Mock(side_effect=[[connected], [connected], [candidate]])
             with self.subTest(candidate=candidate), self.assertRaisesRegex(SystemExit, "verify"):
                 driver["run_check"](tool, options())
@@ -108,7 +114,7 @@ class CheckConnectionTest(unittest.TestCase):
     @patch("time.sleep")
     def test_empty_inbox_times_out(self, sleep, _clock, _print):
         tool = Mock(side_effect=[[connected], [connected], []])
-        with self.assertRaisesRegex(SystemExit, "no readable messages"):
+        with self.assertRaisesRegex(SystemExit, "no readable account-specific message"):
             driver["run_check"](tool, options())
         sleep.assert_called_once()
 

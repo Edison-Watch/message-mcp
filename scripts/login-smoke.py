@@ -24,12 +24,15 @@ def wait_for_login(tool, args):
     last = None
     deadline = time.monotonic() + 16 * 60
     while out.get("status") != "complete":
+        status = out.get("status")
+        if status == "failed":
+            sys.exit("Login failed. Check the sign-in page for details.")
         if out != last:
-            print(time.strftime("%H:%M:%S"), json.dumps(out, indent=2), flush=True)
+            visible = {key: out[key] for key in ("status", "login_url", "browser_url", "qr_image_path", "code") if key in out}
+            print(time.strftime("%H:%M:%S"), json.dumps(visible, indent=2), flush=True)
             last = out
         # A choice (e.g. LinkedIn's verification method) is still actionable
         # on the same page. Exiting here would shut down its HTTP listener.
-        status = out.get("status")
         form_input = status == "needs_input" and out.get("login_url")
         if not form_input and status not in ("waiting_for_user", "processing"):
             sys.exit("Login did not complete.")
@@ -61,6 +64,11 @@ def check_connection(tool, network, login_id, read, *, fresh=False):
                 # Older binaries ignore the filter. Never open an unverified chat.
                 if chat.get("network") != network or chat.get("login_id") != login_id:
                     sys.exit("Cannot verify the chat's account. Rebuild the MCP binary.")
+                if chat.get("login_scope") == "shared":
+                    # Room membership does not identify which account synced a message.
+                    continue
+                if chat.get("login_scope") != "exclusive":
+                    sys.exit("Cannot verify the chat's history scope. Rebuild the MCP binary.")
                 messages = tool("messages_read", {"chat_id": chat["chat_id"], "limit": 1})
                 if messages and messages[0].get("message_id") and (messages[0].get("text") or messages[0].get("kind")):
                     print("PASS: listed a chat and read a message.", flush=True)
@@ -69,7 +77,7 @@ def check_connection(tool, network, login_id, read, *, fresh=False):
             sys.exit("The saved login was rejected. Start a fresh login with --relink.")
         time.sleep(2)
     if last == "CONNECTED":
-        sys.exit("Connected, but no readable messages synced within three minutes.")
+        sys.exit("Connected, but no readable account-specific message was found within three minutes.")
     if last == "BAD_CREDENTIALS":
         sys.exit("The network rejected the new login.")
     sys.exit("Account did not reach CONNECTED within three minutes.")
@@ -135,10 +143,8 @@ def main() -> None:
 
 
 def run_server(opts, data_dir):
-    tmp_dir = os.path.join(data_dir, "tmp")
-    os.mkdir(tmp_dir, 0o700)
     command = [opts.binary, "-networks", opts.network]
-    env = dict(os.environ, MESSAGE_MCP_BROWSER_TMPDIR=tmp_dir, MESSAGE_MCP_SENDING="off")
+    env = dict(os.environ, MESSAGE_MCP_SENDING="off")
     if not opts.persist:
         command.extend(["-data-dir", data_dir])
         # A temporary run never needs to create a permanent Keychain entry.
@@ -196,20 +202,23 @@ def run_server(opts, data_dir):
         try:
             # message-mcp closes the sign-in browser and deletes its profile
             # on exit; give it time to finish before forcing it.
-            proc.wait(timeout=15)
+            proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-            # Any sign-in profile it left is in tmp_dir, deleted with data_dir.
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
         if not success and opts.persist:
             # Never dump unrelated messages or historical entries from a real account.
             print("See message-mcp.log in the server's normal data directory.", file=sys.stderr)
         elif not success:
             try:
                 with open(f"{data_dir}/message-mcp.log", encoding="utf-8", errors="replace") as log:
-                    problems = [line.rstrip() for line in log if '"level":"warn"' in line or '"level":"error"' in line]
-                if problems:
-                    print("message-mcp warnings and errors:", *problems[-20:], sep="\n", flush=True)
+                    count = sum(1 for line in log if '"level":"warn"' in line or '"level":"error"' in line)
+                if count:
+                    print(f"Temporary server logged {count} warnings or errors. Details withheld for privacy.", file=sys.stderr)
             except OSError:
                 pass
 
