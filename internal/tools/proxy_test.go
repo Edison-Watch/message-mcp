@@ -266,3 +266,26 @@ func TestSignInFailureLog(t *testing.T) {
 		t.Fatalf("a shut-down sign-in was logged as a failure: %q", got[before:])
 	}
 }
+
+// A sign-in on the page that fails is logged with the network's own error,
+// not the short text the page shows, and without what the user typed.
+func TestPageSignInFailureLogsCause(t *testing.T) {
+	var logged syncBuffer
+	step := &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, UserInputParams: &bridgev2.LoginUserInputParams{
+		Fields: []bridgev2.LoginInputDataField{{ID: "username", Type: bridgev2.LoginInputFieldTypeEmail}, {ID: "password", Type: bridgev2.LoginInputFieldTypePassword}}}}
+	ls := &loginSession{ctx: t.Context(), step: step,
+		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}},
+		proc: inputTestLogin{submit: func(v map[string]string) (*bridgev2.LoginStep, error) {
+			return nil, errors.New("bloks request failed for " + v["username"] + ": status 503")
+		}}}
+	link := rawStatus(t, ls)["login_url"].(string)
+	linkURL, _ := url.Parse(link)
+	postForm(t, link, "http://"+linkURL.Host, url.Values{"username": {"dina@example.com"}, "password": {"s3cret-pass"}}, http.StatusBadRequest)
+	got := logged.String()
+	if !strings.Contains(got, "status 503") {
+		t.Fatalf("expected the network's error in the log, got %q", got)
+	}
+	if strings.Contains(got, "dina@example.com") || strings.Contains(got, "s3cret-pass") {
+		t.Fatalf("what the user typed reached the log: %q", got)
+	}
+}

@@ -463,6 +463,7 @@ const (
 // ls.verifying; runSubmit clears it. landed, if set, is the Facebook address
 // Google returned to, which must first be turned into the fb:// link.
 func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.Context, map[string]string) (*bridgev2.LoginStep, error), values map[string]string, landed *url.URL) error {
+	var cause error // the network's own error, for the log
 	err := ls.transition(step, func() (*bridgev2.LoginStep, error) {
 		verifyCtx, cancel := context.WithTimeout(ls.ctx, loginVerificationTimeout)
 		defer cancel()
@@ -481,6 +482,7 @@ func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.
 		}
 		next, err := submit(verifyCtx, values)
 		if err != nil {
+			cause = err
 			return nil, safeLoginError(err, values)
 		}
 		return next, nil
@@ -488,8 +490,13 @@ func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.
 	if err == nil {
 		ls.leaveProviderStep()
 	}
-	// err is already safeLoginError's, but values still scrub it.
-	ls.logFailure("The sign-in failed", err, values)
+	// The page shows safeLoginError's short text; the log gets the cause,
+	// with what the user typed scrubbed out.
+	if err != nil && cause != nil {
+		ls.logFailure("The sign-in failed", cause, values)
+	} else {
+		ls.logFailure("The sign-in failed", err, values)
+	}
 	ls.mu.Lock()
 	ls.verifying = false
 	ls.mu.Unlock()
