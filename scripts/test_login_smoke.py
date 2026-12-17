@@ -10,6 +10,18 @@ driver = runpy.run_path(str(Path(__file__).with_name("login-smoke.py")))
 
 
 class LoginSmokeTest(unittest.TestCase):
+    def test_validation_errors_are_actionable_and_private(self):
+        def reason(tool, text):
+            return driver["tool_error"](tool, {"result": {"isError": True, "content": [{"text": text}]}})
+
+        missing = "the existing flow requires a supported network and a local browser"
+        self.assertEqual(reason("account_login_start", missing), missing)
+        self.assertIn("accounts_list", reason("chats_list", "unknown login_id on linkedin"))
+        details = reason("account_login_start", 'could not start linkedin login (flow "x"): private')
+        self.assertIn("networks_list", details)
+        self.assertNotIn("private", details)
+        self.assertNotIn("private", reason("messages_read", "private message"))
+
     @patch("builtins.print")
     @patch("time.sleep")
     def test_method_choice_keeps_the_form_alive(self, sleep, _print):

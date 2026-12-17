@@ -99,6 +99,22 @@ def run_check(tool, opts):
     check_connection(tool, network, login_id, opts.check_read, fresh=fresh)
 
 
+def tool_error(name, response):
+    """Explain validation failures without echoing private tool or connector output."""
+    content = response.get("result", {}).get("content", [])
+    reason = content[0].get("text", "") if content else ""
+    if name == "account_login_start":
+        if reason == "the existing flow requires a supported network and a local browser":
+            return reason
+        if reason.startswith("unknown network;"):
+            return "Unknown network. Check networks_list."
+        if reason.startswith("could not start ") and " login (flow " in reason:
+            return "Could not start the selected login flow. Check networks_list."
+    if name == "chats_list" and reason.startswith(("unknown login_id on ", "login_id requires ")):
+        return "Check the network and login ID against accounts_list."
+    return f"{name} failed. Check the message-mcp log."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
@@ -111,11 +127,17 @@ def main() -> None:
     opts = parser.parse_args()
     if opts.login_id and (not opts.persist or opts.relink):
         parser.error("--login-id requires --persist without --relink")
-    network = opts.network
     data_dir = tempfile.mkdtemp(prefix="message-mcp-smoke-")
+    try:
+        run_server(opts, data_dir)
+    finally:
+        shutil.rmtree(data_dir, ignore_errors=True)
+
+
+def run_server(opts, data_dir):
     tmp_dir = os.path.join(data_dir, "tmp")
     os.mkdir(tmp_dir, 0o700)
-    command = [opts.binary, "-networks", network]
+    command = [opts.binary, "-networks", opts.network]
     env = dict(os.environ, MESSAGE_MCP_BROWSER_TMPDIR=tmp_dir, MESSAGE_MCP_SENDING="off")
     if not opts.persist:
         command.extend(["-data-dir", data_dir])
@@ -148,7 +170,7 @@ def main() -> None:
     def tool(name: str, args: dict):
         res = rpc("tools/call", {"name": name, "arguments": args})
         if "error" in res or res["result"].get("isError"):
-            sys.exit(f"{name} failed. Check the message-mcp log.")
+            sys.exit(tool_error(name, res))
         text = res["result"]["content"][0]["text"]
         if text.startswith(("No accounts linked.", "No chats yet.", "No messages stored")):
             return []
@@ -190,7 +212,6 @@ def main() -> None:
                     print("message-mcp warnings and errors:", *problems[-20:], sep="\n", flush=True)
             except OSError:
                 pass
-        shutil.rmtree(data_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
