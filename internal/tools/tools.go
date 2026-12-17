@@ -322,6 +322,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	ls := t.login
 	t.mu.Unlock()
 	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {
+		ls.logFailure("Could not start the sign-in", err, nil)
 		return errResult("could not start %s login: %v", n.ID, err)
 	}
 	return ls.result(t.exportDir)

@@ -359,6 +359,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 					return
 				}
 				if err != nil {
+					ls.logError("Could not start the browser on the server", err)
 					ls.notice = "Could not start the browser on the server. Try again in a moment."
 				}
 				ls.mu.Unlock()
@@ -379,6 +380,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 				ls.verifying = false
 				ls.mu.Unlock()
 				if err != nil && !errors.Is(err, errStepChanged) {
+					ls.logFailure("The sign-in was canceled", err, nil)
 					page.closeSoon()
 					render(w, http.StatusBadRequest, pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."})
 					return
@@ -461,6 +463,7 @@ const (
 // ls.verifying; runSubmit clears it. landed, if set, is the Facebook address
 // Google returned to, which must first be turned into the fb:// link.
 func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.Context, map[string]string) (*bridgev2.LoginStep, error), values map[string]string, landed *url.URL) error {
+	var cause error // the network's own error, for the log
 	err := ls.transition(step, func() (*bridgev2.LoginStep, error) {
 		verifyCtx, cancel := context.WithTimeout(ls.ctx, loginVerificationTimeout)
 		defer cancel()
@@ -469,6 +472,7 @@ func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.
 			link, err := resolveOAuthReturn(verifyCtx, landed)
 			if err != nil {
 				// Not the network's verdict: stay on this step so the user can retry.
+				ls.logError("Could not follow the return from the sign-in provider", err)
 				ls.mu.Lock()
 				ls.notice = err.Error()
 				ls.mu.Unlock()
@@ -478,12 +482,20 @@ func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.
 		}
 		next, err := submit(verifyCtx, values)
 		if err != nil {
+			cause = err
 			return nil, safeLoginError(err, values)
 		}
 		return next, nil
 	})
 	if err == nil {
 		ls.leaveProviderStep()
+	}
+	// The page shows safeLoginError's short text; the log gets the cause,
+	// with what the user typed scrubbed out.
+	if err != nil && cause != nil {
+		ls.logFailure("The sign-in failed", cause, values)
+	} else {
+		ls.logFailure("The sign-in failed", err, values)
 	}
 	ls.mu.Lock()
 	ls.verifying = false

@@ -1,16 +1,20 @@
 package tools
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
@@ -176,5 +180,112 @@ func TestCloudBrowserWrongProxyPassword(t *testing.T) {
 	// Answering every challenge instead runs to some 75 before Chrome stops.
 	if n := asked.Load(); n == 0 || n > 30 {
 		t.Fatalf("the proxy was asked %d times; want each request answered once, not a loop", n)
+	}
+}
+
+// When the server's browser can't start, the page says so, and the server
+// log has the cause.
+func TestBrowserStartFailureLogged(t *testing.T) {
+	if !cloudBrowserAvailable() {
+		t.Skip("no Chrome on this machine")
+	}
+	// A proxy setting Chrome can't use stops the browser before it starts.
+	t.Setenv(ProxyEnv, "socks5://u:hunter22@proxy.example:1080")
+	var logged syncBuffer
+	ls := &loginSession{ctx: t.Context(), step: googleStep(), proc: cookieTestLogin{},
+		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}}}
+	link := rawStatus(t, ls)["login_url"].(string)
+	linkURL, _ := url.Parse(link)
+	postForm(t, link, "http://"+linkURL.Host, url.Values{"action": {"browser"}}, http.StatusOK)
+	if page := getPage(t, link); !strings.Contains(page, "Could not start the browser on the server. Try again in a moment.") {
+		t.Fatalf("expected the error on the page:\n%s", page)
+	}
+	if got := logged.String(); !strings.Contains(got, "Could not start the browser on the server") || !strings.Contains(got, "SOCKS proxy with a password") {
+		t.Fatalf("expected the cause in the log, got %q", got)
+	}
+	if strings.Contains(logged.String(), "hunter22") {
+		t.Fatalf("the proxy password reached the log: %q", logged.String())
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type inputTestLogin struct {
+	bridgev2.LoginProcess
+	submit func(map[string]string) (*bridgev2.LoginStep, error)
+}
+
+func (p inputTestLogin) SubmitUserInput(_ context.Context, values map[string]string) (*bridgev2.LoginStep, error) {
+	return p.submit(values)
+}
+
+// A failed step is logged without what the agent submitted, which the
+// network's error may quote; a sign-in shut down on purpose is no failure.
+func TestSignInFailureLog(t *testing.T) {
+	var logged syncBuffer
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	step := &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, UserInputParams: &bridgev2.LoginUserInputParams{
+		Fields: []bridgev2.LoginInputDataField{{ID: "answer", Type: bridgev2.LoginInputFieldTypeUsername}}}}
+	ls := &loginSession{ctx: ctx, step: step,
+		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}},
+		proc: inputTestLogin{submit: func(v map[string]string) (*bridgev2.LoginStep, error) {
+			return nil, errors.New("no account for " + v["answer"])
+		}}}
+	for _, answer := range []string{"Vasiliki", "Ana"} {
+		ls.step, ls.err = step, nil
+		if err := ls.submit(map[string]string{"answer": answer}); err == nil {
+			t.Fatal("expected the submit to fail")
+		}
+		got := logged.String()
+		if !strings.Contains(got, "The sign-in failed") || strings.Contains(got, answer) {
+			t.Fatalf("expected the failure logged without %q, got %q", answer, got)
+		}
+	}
+
+	// Shut down mid-step: nothing more is logged.
+	before := len(logged.String())
+	cancel()
+	ls.logFailure("The sign-in failed while waiting", context.Canceled, nil)
+	if got := logged.String(); len(got) != before {
+		t.Fatalf("a shut-down sign-in was logged as a failure: %q", got[before:])
+	}
+}
+
+// A sign-in on the page that fails is logged with the network's own error,
+// not the short text the page shows, and without what the user typed.
+func TestPageSignInFailureLogsCause(t *testing.T) {
+	var logged syncBuffer
+	step := &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, UserInputParams: &bridgev2.LoginUserInputParams{
+		Fields: []bridgev2.LoginInputDataField{{ID: "username", Type: bridgev2.LoginInputFieldTypeEmail}, {ID: "password", Type: bridgev2.LoginInputFieldTypePassword}}}}
+	ls := &loginSession{ctx: t.Context(), step: step,
+		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}},
+		proc: inputTestLogin{submit: func(v map[string]string) (*bridgev2.LoginStep, error) {
+			return nil, errors.New("bloks request failed for " + v["username"] + ": status 503")
+		}}}
+	link := rawStatus(t, ls)["login_url"].(string)
+	linkURL, _ := url.Parse(link)
+	postForm(t, link, "http://"+linkURL.Host, url.Values{"username": {"dina@example.com"}, "password": {"s3cret-pass"}}, http.StatusBadRequest)
+	got := logged.String()
+	if !strings.Contains(got, "status 503") {
+		t.Fatalf("expected the network's error in the log, got %q", got)
+	}
+	if strings.Contains(got, "dina@example.com") || strings.Contains(got, "s3cret-pass") {
+		t.Fatalf("what the user typed reached the log: %q", got)
 	}
 }

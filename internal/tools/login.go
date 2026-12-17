@@ -103,7 +103,7 @@ func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*b
 		go func() {
 			defer close(done)
 			defer stopWait(nil)
-			_ = ls.transition(next, func() (*bridgev2.LoginStep, error) {
+			err := ls.transition(next, func() (*bridgev2.LoginStep, error) {
 				waiter, ok := ls.proc.(bridgev2.LoginProcessDisplayAndWait)
 				if !ok {
 					return nil, errors.New("login process cannot wait")
@@ -114,6 +114,9 @@ func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*b
 				}
 				return st, err
 			})
+			if !errors.Is(err, bridgev2.ErrLoginStepCancelled) {
+				ls.logFailure("The sign-in failed while waiting", err, nil)
+			}
 		}()
 	}
 	return err
@@ -164,6 +167,7 @@ func (ls *loginSession) tryAnotherWay(step *bridgev2.LoginStep) error {
 		defer cancel()
 		next, err := canceler.CancelStep(ctx)
 		if err != nil {
+			ls.logError("Could not go back to the sign-in methods", err)
 			ls.mu.Lock()
 			ls.notice = ls.net.Name + " doesn't offer another way at this point."
 			ls.mu.Unlock()
@@ -184,13 +188,15 @@ func (ls *loginSession) submit(values map[string]string) error {
 	if step.Type != bridgev2.LoginStepTypeUserInput {
 		return fmt.Errorf("current step %q does not take input; call account_login_status", step.Type)
 	}
-	return ls.transition(step, func() (*bridgev2.LoginStep, error) {
+	err := ls.transition(step, func() (*bridgev2.LoginStep, error) {
 		p, ok := ls.proc.(bridgev2.LoginProcessUserInput)
 		if !ok {
 			return nil, errors.New("login process does not accept user input")
 		}
 		return p.SubmitUserInput(ls.ctx, values)
 	})
+	ls.logFailure("The sign-in failed", err, values)
+	return err
 }
 
 func needsLocalForm(step *bridgev2.LoginStep) bool {
