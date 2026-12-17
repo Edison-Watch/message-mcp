@@ -10,28 +10,17 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 
 ![Local or cloud](docs/modes.png)
 
-| | Local | Cloud |
-|---|---|---|
-| Runs on | Your computer | A server ([Dockerfile](Dockerfile), e.g. Railway) |
-| Users | Just you | Many, each kept apart |
-| Connect with | stdio | HTTPS, through SealGate or OAuth |
-| Setup | [Connect](#connect) | [Connect](#connect), or host your own: [docs/REMOTE.md](docs/REMOTE.md) |
-
 ## Connect
 
-**Cloud:** add this MCP URL to your client, through [SealGate](https://sealgate.ai):
+| | Local | Cloud |
+|---|---|---|
+| Runs on | Your computer | A hosted server, or [host your own](docs/REMOTE.md) |
+| Users | Just you | Many, each kept apart |
+| Add to your MCP client | `npx -y @edison-watch/message-mcp` (stdio) | `https://message-mcp-production.up.railway.app/mcp`, through [SealGate](https://sealgate.ai) |
+| Or install | `brew install message-mcp` | |
+| Lite build (18 MB vs 29 MB, no Telegram or LINE) | `MESSAGE_MCP_VARIANT=lite`, or `brew install message-mcp-lite` | When hosting your own: `VARIANT=lite` Docker build arg |
 
-```
-https://message-mcp-production.up.railway.app/mcp
-```
-
-**Local:** run it as a stdio MCP server, with this command:
-
-```bash
-npx -y @edison-watch/message-mcp
-```
-
-Or `brew install message-mcp` after `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp`. These download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md). For a smaller download (18 MB instead of 29 MB) without Telegram and LINE, use the lite build: `MESSAGE_MCP_VARIANT=lite` or `brew install message-mcp-lite`.
+Homebrew needs `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp` first. npx and Homebrew download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md).
 
 Then ask your agent to link an account. It walks you through the QR code, phone code or sign-in page.
 
