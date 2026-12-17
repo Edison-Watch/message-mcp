@@ -2,7 +2,7 @@
 
 `architecture.py` writes the three README overview images (`architecture`, `modes`, `variants`)
 as HTML; `render.js` screenshots each to `docs/<name>.png` with Playwright at 2x. Shared drawing
-helpers are in `panel_kit.py`; messaging app logos are in `icons/brands/` (Simple Icons, CC0).
+helpers are in `panel_kit.py`; `macbook.py` ports the frame from eito.me/ui/macbook-mock; messaging app logos are in `icons/brands/` (Simple Icons, CC0).
 
 ```bash
 cd docs/diagrams && python3 architecture.py && while read n w h; do node render.js $n $w $h; done < overview.sizes
