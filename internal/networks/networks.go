@@ -53,8 +53,8 @@ var registry = []Def{
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
-		Proxied: true,
-		Note:    "login with browser cookies from instagram.com"},
+		Proxied: true, PatchExample: proxyMedia,
+		Note: "login with browser cookies from instagram.com"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
 		// Email and password on a sign-in page we host, as the Messenger app
 		// signs in (Beeper does the same). Flow "facebook" instead opens
@@ -148,5 +148,12 @@ const metaSignInNote = "Facebook will see this as a sign-in from a new iPhone an
 // Meta sees every connection from one place.
 func messengerConfig(example string) string {
 	example = strings.Replace(example, "e2ee_backfill: false", "e2ee_backfill: true", 1)
-	return strings.Replace(example, "proxy_e2ee: false", "proxy_e2ee: true", 1)
+	return proxyMedia(strings.Replace(example, "proxy_e2ee: false", "proxy_e2ee: true", 1))
+}
+
+// proxyMedia sends media downloads through the proxy too, when one is set:
+// Meta's media links are tied to the session, so a download from another
+// address is the same session seen from two places.
+func proxyMedia(example string) string {
+	return strings.Replace(example, "proxy_media: false", "proxy_media: true", 1)
 }

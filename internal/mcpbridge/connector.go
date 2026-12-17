@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/exhttp"
 	"go.mau.fi/util/random"
 
 	"maunium.net/go/mautrix"
@@ -34,6 +35,9 @@ type Connector struct {
 	UserMXID id.UserID // the single local user that owns all logins
 	MediaDir string
 	Log      zerolog.Logger
+	// HTTPSettings are what the network's HTTP and websocket clients are
+	// built from (bridgev2.MatrixConnectorWithHTTPSettings); see UseProxy.
+	HTTPSettings exhttp.ClientSettings
 
 	bot *Intent
 
@@ -45,22 +49,41 @@ type Connector struct {
 }
 
 var (
-	_ bridgev2.MatrixConnector           = (*Connector)(nil)
-	_ bridgev2.MatrixConnectorWithServer = (*Connector)(nil)
-	_ bridgev2.MatrixAPI                 = (*Intent)(nil)
+	_ bridgev2.MatrixConnector                 = (*Connector)(nil)
+	_ bridgev2.MatrixConnectorWithServer       = (*Connector)(nil)
+	_ bridgev2.MatrixConnectorWithHTTPSettings = (*Connector)(nil)
+	_ bridgev2.MatrixAPI                       = (*Intent)(nil)
 )
 
 func New(store *Store, server, mediaDir string, log zerolog.Logger) *Connector {
 	return &Connector{
-		Store:    store,
-		Server:   server,
-		UserMXID: id.NewUserID("me", server),
-		MediaDir: mediaDir,
-		Log:      log,
-		waiters:  map[id.EventID]chan *bridgev2.MessageStatus{},
-		states:   map[networkid.UserLoginID]status.BridgeState{},
+		Store:        store,
+		Server:       server,
+		UserMXID:     id.NewUserID("me", server),
+		MediaDir:     mediaDir,
+		Log:          log,
+		HTTPSettings: exhttp.SensibleClientSettings,
+		waiters:      map[id.EventID]chan *bridgev2.MessageStatus{},
+		states:       map[networkid.UserLoginID]status.BridgeState{},
 	}
 }
+
+// UseProxy builds every HTTP client the network makes through proxyURL,
+// from the start. Setting the bridge's proxy alone is not enough for Meta:
+// mautrix-meta applies it to a client after creating the client, and the
+// realtime socket (gateway.facebook.com) keeps the websocket client it was
+// created with, so it went direct. Meta then saw the sign-in from the proxy
+// and the same session from the server's own address, and locked it.
+func (c *Connector) UseProxy(proxyURL string) error {
+	settings, err := exhttp.SensibleClientSettings.WithProxy(proxyURL)
+	if err != nil {
+		return err
+	}
+	c.HTTPSettings = settings
+	return nil
+}
+
+func (c *Connector) GetHTTPClientSettings() exhttp.ClientSettings { return c.HTTPSettings }
 
 func (c *Connector) Init(br *bridgev2.Bridge) {
 	c.Bridge = br

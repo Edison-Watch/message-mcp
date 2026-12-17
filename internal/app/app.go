@@ -114,10 +114,22 @@ func StartNetwork(ctx context.Context, def networks.Def, dataDir string, box *se
 	}
 	mc := mcpbridge.New(mcpbridge.NewStore(db.RawDB, box), def.Server,
 		filepath.Join(dataDir, "media", def.ID), nlog.With().Str("component", "mcpbridge").Logger())
+	proxied := cfg.Bridge.Proxy.URL != ""
+	if proxied {
+		// Before NewBridge: clients built from here on are proxied from the start.
+		if err = mc.UseProxy(cfg.Bridge.Proxy.URL); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("%s: %w", tools.ProxyEnv, err)
+		}
+	}
 	br := bridgev2.NewBridge(networkid.BridgeID(def.ID), db, nlog, &cfg.Bridge, mc, conn, commands.NewProcessor)
 	if err = br.Start(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if r, ok := conn.(interface{ ResetHTTPTransport() }); ok && proxied {
+		// mautrix-meta's media downloader only picks up the proxy here.
+		r.ResetHTTPTransport()
 	}
 	return &tools.Net{ID: def.ID, Name: def.Name, Note: def.Note, Prefs: def.Prefs, Bridge: br, MC: mc}, nil
 }

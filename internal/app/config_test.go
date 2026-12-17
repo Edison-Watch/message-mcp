@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	meta "go.mau.fi/mautrix-meta/pkg/connector"
+	instagram "go.mau.fi/mautrix-meta/pkg/igconnector"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/networks"
@@ -61,6 +62,12 @@ func TestProxyForMetaOnly(t *testing.T) {
 		}
 		if def.ID == "messenger" && !conn.(*meta.MetaConnector).Config.ProxyE2EE {
 			t.Error("messenger: the encrypted chat connection goes around the proxy")
+		}
+		if def.ID == "messenger" && !conn.(*meta.MetaConnector).Config.ProxyMedia {
+			t.Error("messenger: media downloads go around the proxy")
+		}
+		if def.ID == "instagram" && !conn.(*instagram.IGConnector).Config.ProxyMedia {
+			t.Error("instagram: media downloads go around the proxy")
 		}
 	}
 	t.Setenv(tools.ProxyEnv, "")
