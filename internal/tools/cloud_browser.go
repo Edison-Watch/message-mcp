@@ -386,12 +386,14 @@ func proxyFromEnv() (*browserProxy, error) {
 var noChromeSandbox atomic.Bool
 
 // sandboxFailure says whether Chrome failed to start for want of its sandbox
-// ("No usable sandbox!", or the namespaces it could not create), as Chrome
-// printed it into the error. Any other failure is not a reason to drop it.
+// ("No usable sandbox!", the namespaces it could not create, or a check in
+// its Linux sandbox code, sandbox/linux/..., that the host refused), as
+// Chrome printed it into the error. Any other failure is not a reason to
+// drop it.
 func sandboxFailure(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "no usable sandbox") || strings.Contains(msg, "sandbox_linux") ||
-		strings.Contains(msg, "zygote") || strings.Contains(msg, "namespace")
+		strings.Contains(msg, "sandbox/linux/") || strings.Contains(msg, "zygote") || strings.Contains(msg, "namespace")
 }
 
 // chromeRun is how Chrome runs: extra allocator options, and the profile
