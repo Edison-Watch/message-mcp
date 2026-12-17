@@ -1,7 +1,9 @@
 package tools
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -188,7 +190,7 @@ func TestBrowserStartFailureLogged(t *testing.T) {
 		t.Skip("no Chrome on this machine")
 	}
 	// A proxy setting Chrome can't use stops the browser before it starts.
-	t.Setenv(ProxyEnv, "socks5://u:p@proxy.example:1080")
+	t.Setenv(ProxyEnv, "socks5://u:hunter22@proxy.example:1080")
 	var logged syncBuffer
 	ls := &loginSession{ctx: t.Context(), step: googleStep(), proc: cookieTestLogin{},
 		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}}}
@@ -200,6 +202,9 @@ func TestBrowserStartFailureLogged(t *testing.T) {
 	}
 	if got := logged.String(); !strings.Contains(got, "Could not start the browser on the server") || !strings.Contains(got, "SOCKS proxy with a password") {
 		t.Fatalf("expected the cause in the log, got %q", got)
+	}
+	if strings.Contains(logged.String(), "hunter22") {
+		t.Fatalf("the proxy password reached the log: %q", logged.String())
 	}
 }
 
@@ -218,4 +223,46 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+type inputTestLogin struct {
+	bridgev2.LoginProcess
+	submit func(map[string]string) (*bridgev2.LoginStep, error)
+}
+
+func (p inputTestLogin) SubmitUserInput(_ context.Context, values map[string]string) (*bridgev2.LoginStep, error) {
+	return p.submit(values)
+}
+
+// A failed step is logged without what the agent submitted, which the
+// network's error may quote; a sign-in shut down on purpose is no failure.
+func TestSignInFailureLog(t *testing.T) {
+	var logged syncBuffer
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	step := &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, UserInputParams: &bridgev2.LoginUserInputParams{
+		Fields: []bridgev2.LoginInputDataField{{ID: "answer", Type: bridgev2.LoginInputFieldTypeUsername}}}}
+	ls := &loginSession{ctx: ctx, step: step,
+		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}},
+		proc: inputTestLogin{submit: func(v map[string]string) (*bridgev2.LoginStep, error) {
+			return nil, errors.New("no account for " + v["answer"])
+		}}}
+	for _, answer := range []string{"Vasiliki", "Ana"} {
+		ls.step, ls.err = step, nil
+		if err := ls.submit(map[string]string{"answer": answer}); err == nil {
+			t.Fatal("expected the submit to fail")
+		}
+		got := logged.String()
+		if !strings.Contains(got, "The sign-in failed") || strings.Contains(got, answer) {
+			t.Fatalf("expected the failure logged without %q, got %q", answer, got)
+		}
+	}
+
+	// Shut down mid-step: nothing more is logged.
+	before := len(logged.String())
+	cancel()
+	ls.logFailure("The sign-in failed while waiting", context.Canceled, nil)
+	if got := logged.String(); len(got) != before {
+		t.Fatalf("a shut-down sign-in was logged as a failure: %q", got[before:])
+	}
 }

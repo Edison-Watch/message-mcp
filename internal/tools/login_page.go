@@ -380,7 +380,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 				ls.verifying = false
 				ls.mu.Unlock()
 				if err != nil && !errors.Is(err, errStepChanged) {
-					ls.logError("The sign-in was canceled", err)
+					ls.logFailure("The sign-in was canceled", err, nil)
 					page.closeSoon()
 					render(w, http.StatusBadRequest, pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."})
 					return
@@ -428,7 +428,6 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 			ls.mu.Unlock()
 			if err != nil {
 				if !v.Failed { // the login was canceled or moved on under us
-					ls.logError("The sign-in was canceled", err)
 					v = pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."}
 				}
 				page.closeSoon()
@@ -489,6 +488,8 @@ func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.
 	if err == nil {
 		ls.leaveProviderStep()
 	}
+	// err is already safeLoginError's, but values still scrub it.
+	ls.logFailure("The sign-in failed", err, values)
 	ls.mu.Lock()
 	ls.verifying = false
 	ls.mu.Unlock()
