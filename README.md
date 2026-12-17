@@ -15,13 +15,15 @@ Safe, policy-checked access to WhatsApp for AI agents, through one MCP interface
 <details>
 <summary>Install</summary>
 
+Released binaries are Linux x86-64 only for now; on other systems, build from source ([docs/BUILDING.md](docs/BUILDING.md)).
+
 Claude Desktop (`claude_desktop_config.json`):
 
 ```json
 { "mcpServers": { "messages": { "command": "npx", "args": ["-y", "@edison-watch/message-mcp"] } } }
 ```
 
-Homebrew (macOS, Linux):
+Homebrew is **not available yet**: releases don't publish the formula while they are Linux x86-64 only, so these commands fail for now. Once it's back:
 
 ```bash
 brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp
@@ -31,7 +33,7 @@ brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp
 brew install message-mcp
 ```
 
-**Lite** (no Telegram or LINE, 18 MB download instead of 29 MB): `brew install message-mcp-lite`, or add `"env": { "MESSAGE_MCP_VARIANT": "lite" }` to the npx config.
+**Lite** (no Telegram or LINE, 18 MB download instead of 29 MB): add `"env": { "MESSAGE_MCP_VARIANT": "lite" }` to the npx config (or, once Homebrew is back, `brew install message-mcp-lite`).
 
 Or download a binary from [Releases](https://github.com/Edison-Watch/message-mcp/releases). Build from source: [docs/BUILDING.md](docs/BUILDING.md).
 </details>
