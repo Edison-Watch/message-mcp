@@ -26,7 +26,9 @@ func TestSandboxFailure(t *testing.T) {
 	for msg, want := range map[string]bool{
 		"chrome failed to start:\n[1:1:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox! ...": true,
 		"chrome failed to start:\nFailed to move to new namespace: errno = Operation not permitted":  true,
-		"chrome failed to start:\n[1:1:ERROR:ozone_platform.cc] Missing X server or $DISPLAY":        false,
+		// Railway, 2026-12-17: the sandbox's user-namespace check refused.
+		"chrome failed to start:\n[25:25:1217/104620.691593:FATAL:sandbox/linux/services/credentials.cc:137] Check failed: . : Permission denied (13)": true,
+		"chrome failed to start:\n[1:1:ERROR:ozone_platform.cc] Missing X server or $DISPLAY":                                                          false,
 		"context deadline exceeded": false,
 	} {
 		if got := sandboxFailure(errors.New(msg)); got != want {
