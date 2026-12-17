@@ -6,6 +6,19 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 
 ![One server, every messaging app](docs/architecture.png)
 
+## Quickstart
+
+Paste this to your agent:
+
+```text
+Install message-mcp (https://github.com/Edison-Watch/message-mcp) for me.
+If you run on my computer, add it as a local stdio MCP server: npx -y @edison-watch/message-mcp
+If you run anywhere else, add the cloud MCP server through SealGate: https://msg.sealgate.ai/mcp
+Then help me link my first messaging account.
+```
+
+The agent picks for you: local when it runs on your computer, cloud when it runs anywhere else.
+
 ## Local or cloud
 
 <table>
@@ -20,7 +33,7 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 </tr>
 <tr>
 <td valign="top">Add to your MCP client (stdio):<br><code>npx -y @edison-watch/message-mcp</code><br>or <code>brew install message-mcp</code></td>
-<td valign="top">Add to your MCP client, through <a href="https://sealgate.ai">SealGate</a>:<br><code>https://message-mcp-production.up.railway.app/mcp</code></td>
+<td valign="top">Add to your MCP client, through <a href="https://sealgate.ai">SealGate</a>:<br><code>https://msg.sealgate.ai/mcp</code></td>
 </tr>
 </table>
 
