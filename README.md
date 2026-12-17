@@ -22,9 +22,9 @@ The agent picks for you: local when it runs on your computer, cloud when it runs
 
 ## Examples
 
-![Three requests and the chats they reach: a catch-up on a Telegram group, a reply on LinkedIn, and a WhatsApp broadcast the policy gate holds back to keep the account safe from a ban](docs/examples.png)
+![Three requests and the chats they reach: a catch-up on a Telegram group, a reply on LinkedIn, and a WhatsApp broadcast the policy gate holds back to lower the risk of a ban](docs/examples.png)
 
-Ask in plain words. The agent picks the tools and the app, and the policy gate holds back anything that could get your account banned.
+Ask in plain words. The agent picks the tools and the app, and the policy gate holds back the sends most likely to get an account banned, like the same text to many chats, too many messages an hour, or messaging strangers.
 
 ## Local or cloud
 

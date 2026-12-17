@@ -18,7 +18,7 @@ _IDS = itertools.count(1)
 
 def _button(side, top, h):
     g = "linear-gradient(90deg,#3a3a3d,#6b6b70 60%,#48484b)" if side == "left" else "linear-gradient(90deg,#48484b,#6b6b70 40%,#3a3a3d)"
-    return f'<div style="position:absolute;top:{top}px;height:{h}px;width:3px;{side}:-1px;border-radius:2px;background:{g};box-shadow:inset 0 1px 1px rgba(255,255,255,.25)"></div>'
+    return f'<div style="position:absolute;top:{top}px;height:{h}px;width:4px;{side}:-3px;z-index:1;border-radius:2px;background:{g};box-shadow:inset 0 1px 1px rgba(255,255,255,.25)"></div>'
 
 
 def iphone(left, top, width, screen, titanium="natural", dim=False):
