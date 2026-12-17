@@ -3,6 +3,9 @@
 The same binary serves MCP over **Streamable HTTP** with `--http`, so it can run always-on in the
 cloud. The stdio server (the default, no `--http`) is unchanged and needs none of this.
 
+The hosted instance is `https://msg.sealgate.ai/mcp` (edison-jwt, reached through SealGate). It runs
+on Railway with the custom domain `msg.sealgate.ai`, which is the published URL.
+
 Two auth modes, chosen with `MESSAGE_MCP_AUTH_MODE`. Both verify a signed JWT against the issuer's
 public keys. Every valid token gets in, unless you set an allowlist or the server reaches its user
 limit (see Users below).
@@ -104,7 +107,9 @@ In this mode the server also serves `/.well-known/oauth-protected-resource` (RFC
    to leave out Telegram and LINE).
 2. Attach a **volume** at `/data` (every user's sessions, messages and audit log live there).
 3. Set the variables above (`MESSAGE_MCP_DATA_KEY` as a secret).
-4. Generate a domain; set `MESSAGE_MCP_PUBLIC_URL` to it.
+4. Generate a domain (or add a custom one); set `MESSAGE_MCP_PUBLIC_URL` to its base URL without
+   `/mcp`, for example `https://msg.sealgate.ai`. The server adds `/mcp` and the `/login/...` sign-in
+   paths itself, and clients connect to `<PUBLIC_URL>/mcp`.
 5. Enable **static outbound IPs** (Pro plan) so networks see one stable IP.
 6. Health check path: `/healthz`.
 

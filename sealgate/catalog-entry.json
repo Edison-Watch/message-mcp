@@ -14,7 +14,7 @@
     "line",
     "chat"
   ],
-  "url": "https://message-mcp-production.up.railway.app/mcp",
+  "url": "https://msg.sealgate.ai/mcp",
   "auth": "edison-jwt",
   "icon": "message-mcp.svg",
   "tools_configurations": {
