@@ -76,10 +76,14 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 | Google Messages | QR from the phone app | same |
 | LINE | QR from the phone app (or email, password and PIN) | same |
 | Telegram | Phone number, code, then 2FA password if set | same, on a sign-in page |
-| LinkedIn | Browser window on linkedin.com; without a browser, email and password | Email and password, then any code |
+| LinkedIn | Email and password in a one-time form that opens in your regular browser when available | Email and password on the hosted form, then any verification step |
 | X | Browser window on x.com; without a browser, paste the `ct0` and `auth_token` cookies | Paste the `ct0` and `auth_token` cookies |
 | Messenger | Email and password, then optionally the secure storage PIN to restore encrypted history | same; "Verify with Google" runs in a server-side browser |
 | Instagram | Browser cookies | same |
+
+LinkedIn links separately from your website session. Locally, `flow="existing"` opens your inbox for manual linking through the local form. Only `flow="cookies"` launches a separate browser profile.
+
+To [test a local build](docs/TESTING-M2.md), stop the MCP client and run `scripts/login-smoke.py ./message-mcp linkedin --persist --check-read`. This saves the login and verifies a stored message without printing its contents.
 
 In the cloud, passwords, codes and cookies go into a one-time sign-in page, never the chat. Telegram needs an app ID and hash from [my.telegram.org](https://my.telegram.org).
 

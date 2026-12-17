@@ -9,17 +9,106 @@ package browserlogin
 
 import (
 	"bytes"
+	"context"
+	"html"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // EnvBrowser overrides browser discovery with a path to a Chromium-based browser.
 // Set it to "off" to disable browser sign-in.
 const EnvBrowser = "MESSAGE_MCP_BROWSER"
+
+// Browsers and their helpers may outlive the server. Keep MCP credentials
+// and configuration out of both normal tabs and isolated sign-in windows.
+func browserEnv() []string {
+	env := os.Environ()
+	filtered := env[:0]
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(strings.ToUpper(key), "MESSAGE_MCP_") {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+// formRedirect keeps the one-time form URL out of process listings. Only
+// the current user can read the short-lived HTML file. Reuse the profile
+// prefix so SweepStale can clean up after a crash.
+func formRedirect(ctx context.Context, target string) (string, error) {
+	dir, err := os.MkdirTemp("", profilePrefix)
+	if err != nil {
+		return "", err
+	}
+	path, err := filepath.Abs(filepath.Join(dir, "login.html"))
+	if err == nil {
+		page := `<!doctype html><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url=` + html.EscapeString(target) + `">`
+		err = os.WriteFile(path, []byte(page), 0600)
+	}
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Minute):
+		}
+		_ = os.RemoveAll(dir)
+	}()
+	path = filepath.ToSlash(path)
+	if runtime.GOOS == "windows" {
+		path = "/" + path
+	}
+	return (&url.URL{Scheme: "file", Path: path}).String(), nil
+}
+
+// OpenTab hands a local form or a registry-defined inbox URL to a normal
+// browser profile. Only the short-lived OS launcher is bound to the login.
+func OpenTab(ctx context.Context, browser, target string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if strings.HasPrefix(target, "http://127.0.0.1:") {
+		link, err := formRedirect(ctx, target)
+		if err != nil {
+			return err
+		}
+		target = link
+	}
+	if runtime.GOOS == "darwin" {
+		if app, _, ok := strings.Cut(browser, ".app/Contents/MacOS/"); ok {
+			launchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(launchCtx, "/usr/bin/open", "-a", app+".app", target)
+			cmd.Env = browserEnv()
+			return cmd.Run()
+		}
+	}
+	cmd := exec.Command(browser, target)
+	cmd.Env = browserEnv()
+	detachBrowser(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// The caller runs this asynchronously. Report even slow launcher failures
+	// until the form expires, without killing a long-running browser.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 // Find returns the browser to use for sign-in windows, or "" if there is none.
 // MESSAGE_MCP_BROWSER, when set, decides alone ("off" disables browser sign-in;

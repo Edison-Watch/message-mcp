@@ -9,24 +9,24 @@ require (
 	github.com/beeper/line v0.0.0-20261214201846-0b3e56936802
 	github.com/chromedp/cdproto v0.161.8
 	github.com/chromedp/chromedp v0.24.8
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/mark3labs/mcp-go v1.6.0
-	github.com/mattn/go-sqlite3 v1.14.53
+	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/rs/zerolog v1.35.1
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/zalando/go-keyring v0.2.8
 	go.mau.fi/mautrix-gmessages v0.2611.1-0.20261130223223-35e8ebc6485d
-	go.mau.fi/mautrix-linkedin v0.2611.1-0.20261129120503-bfcddc828ed5
+	go.mau.fi/mautrix-linkedin v0.2611.1-0.20261217115317-af8c95113aed
 	go.mau.fi/mautrix-meta v0.2611.1-0.20261214204425-c1e1192ae671
 	go.mau.fi/mautrix-signal v0.2611.1-0.20261130193431-1eac117a02e1
 	go.mau.fi/mautrix-slack v0.2611.1-0.20261127154221-a434022d55bb
 	go.mau.fi/mautrix-telegram v0.2611.1-0.20261130154408-500e6bf4995b
 	go.mau.fi/mautrix-twitter v0.2609.1-0.20261127153030-4ddb3eac757d
 	go.mau.fi/mautrix-whatsapp v0.2611.1-0.20261130180845-6c85b409c0dd
-	go.mau.fi/util v0.11.2-0.20261208005826-acd4f4cf73e2
+	go.mau.fi/util v0.12.0
 	gopkg.in/yaml.v3 v3.0.1
-	maunium.net/go/mautrix v0.33.1-0.20261202125714-450fe6fead9e
+	maunium.net/go/mautrix v0.34.0
 )
 
 require (
@@ -75,7 +75,7 @@ require (
 	github.com/mattn/go-pointer v0.0.1 // indirect
 	github.com/nyaruka/phonenumbers v1.7.4 // indirect
 	github.com/openziti/secretstream v0.1.53 // indirect
-	github.com/petermattis/goid v0.0.0-20261202000921-637b57f4e54c // indirect
+	github.com/petermattis/goid v0.0.0-20261216001037-62aa10022a66 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.64.1 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
@@ -84,17 +84,17 @@ require (
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/slack-go/slack v0.24.0 // indirect
 	github.com/spf13/cast v1.7.1 // indirect
-	github.com/tidwall/gjson v1.20.0 // indirect
+	github.com/tidwall/gjson v1.21.3 // indirect
 	github.com/tidwall/match v1.2.0 // indirect
-	github.com/tidwall/pretty v1.3.0 // indirect
-	github.com/tidwall/sjson v1.2.5 // indirect
+	github.com/tidwall/pretty v1.3.1 // indirect
+	github.com/tidwall/sjson v1.2.12 // indirect
 	github.com/u2takey/ffmpeg-go v0.5.0 // indirect
 	github.com/vektah/gqlparser/v2 v2.5.27 // indirect
 	github.com/vmihailenco/msgpack/v5 v5.2.0 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	github.com/yuin/goldmark v1.8.7 // indirect
+	github.com/yuin/goldmark v1.8.8 // indirect
 	go.mau.fi/libsignal v0.2.3 // indirect
 	go.mau.fi/webp v0.3.0 // indirect
 	go.mau.fi/whatsmeow v0.0.0-20261208180039-2e604102efac // indirect
@@ -105,13 +105,13 @@ require (
 	go.uber.org/atomic v1.12.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/exp v0.0.0-20261204235906-32bfc6760be1 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
+	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef // indirect
 	golang.org/x/image v0.48.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260817212433-ac3dfec99bb1 // indirect
 	google.golang.org/grpc v1.85.0 // indirect

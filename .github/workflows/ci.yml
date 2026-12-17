@@ -67,6 +67,8 @@ jobs:
           # test fails rather than skips under CI when ffmpeg is missing.
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
           cd third_party/ffmpeg-go && go test ./...
+      - name: Login smoke driver tests
+        run: python3 -m unittest scripts/test_login_smoke.py
       - name: npm launcher syntax
         run: node --check npm/bin/message-mcp.js
 

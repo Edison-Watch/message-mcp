@@ -69,7 +69,7 @@ func TestDefaultFlow(t *testing.T) {
 func TestHiddenFlows(t *testing.T) {
 	n := netWithFlows("token", "email", "app")
 	n.HiddenFlows = []string{"app"}
-	got := advertisedFlows(n)
+	got := (&Tools{}).advertisedFlows(n)
 	if len(got) != 2 {
 		t.Fatalf("got %d flows: %v", len(got), got)
 	}
@@ -91,5 +91,29 @@ func TestHiddenFlowNotDefault(t *testing.T) {
 	n.PasswordFlow, n.BrowserFlow = "app", "app"
 	if f := (&Tools{browser: "/usr/bin/chrome"}).defaultFlow(n); f != "qr" {
 		t.Fatalf("hidden preferred flow: default = %q, want qr", f)
+	}
+}
+
+func TestExistingFlowOnlyWithLocalBrowser(t *testing.T) {
+	n := netWithFlows("password", "cookies")
+	n.InboxURL = "https://www.linkedin.com/messaging/"
+	local := &Tools{browser: "/browser"}
+	if local.defaultFlow(n) != "password" {
+		t.Fatal("expected the local linking form in the regular browser")
+	}
+	if flows := local.advertisedFlows(n); len(flows) != 3 || flows[2].ID != "existing" {
+		t.Fatal("regular tab should be available as an explicit local option")
+	}
+	remote := &Tools{browser: "/browser"}
+	remote.SetRemote(nil)
+	for _, tt := range []*Tools{remote, {}} {
+		if tt.defaultFlow(n) != "password" {
+			t.Fatal("expected password without a local browser")
+		}
+		for _, flow := range tt.advertisedFlows(n) {
+			if flow.ID == "existing" {
+				t.Fatal("regular tab advertised without a local browser")
+			}
+		}
 	}
 }

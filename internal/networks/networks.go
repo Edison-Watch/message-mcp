@@ -68,8 +68,8 @@ var registry = []Def{
 		PatchExample: messengerConfig, BackfillQueue: true, Proxied: true,
 		Note: "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flow \"facebook\" opens facebook.com itself on the sign-in page instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
-		Note: "a browser window opens on linkedin.com; the user signs in there as usual",
-		Prefs: loginprefs.Prefs{BrowserFlow: "cookies", PasswordFlow: "password",
+		Note: "finish linking in the local form in your usual browser. Flow \"existing\" opens your regular inbox for manual linking. Only \"cookies\" opens a separate profile",
+		Prefs: loginprefs.Prefs{InboxURL: "https://www.linkedin.com/messaging/", BrowserFlow: "cookies", PasswordFlow: "password",
 			PasswordNote: "login with LinkedIn email and password (entered in a one-use login form), then any code LinkedIn sends"}},
 	{ID: "slack", Name: "Slack", New: nil}, // filled in, with its login preferences, by networks_slack.go when built with -tags slack
 	{ID: "twitter", Name: "X (Twitter) DMs", New: func() bridgev2.NetworkConnector { return &twitter.TwitterConnector{} },

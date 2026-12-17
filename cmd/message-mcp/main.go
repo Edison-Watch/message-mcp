@@ -124,7 +124,9 @@ func run(dataDir, only, httpAddr string) error {
 	if err != nil {
 		return err
 	}
-	defer logFile.Close()
+	// This unbuffered log belongs to the process. Connectors may still log
+	// from background goroutines after StopWithTimeout returns. Let process
+	// exit close the descriptor once those writers can no longer run.
 	var logOut io.Writer = logFile
 	if httpAddr != "" {
 		// stdout is free in HTTP mode; hosting platforms collect it.

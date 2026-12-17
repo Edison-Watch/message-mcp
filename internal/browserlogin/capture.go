@@ -122,6 +122,7 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	live.starting.Add(1)
 	live.Unlock()
 	defer live.starting.Done()
+	// Use the same root as SweepStale, including during smoke tests.
 	dir, err := os.MkdirTemp("", profilePrefix)
 	if err != nil {
 		return nil, err
@@ -151,6 +152,7 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	}
 	args = append(args, "about:blank")
 	cmd := exec.Command(browserPath, args...)
+	cmd.Env = browserEnv()
 	var pipe transport
 	closeChild := func() {}
 	if usePipe {

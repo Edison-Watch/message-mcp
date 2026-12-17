@@ -22,6 +22,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"go.mau.fi/util/l10n"
 
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -71,13 +72,20 @@ func New(nets []*Net, gate *policy.Gate, exportDir string) *Tools {
 	return &Tools{nets: nets, gate: gate, exportDir: exportDir, browser: browserlogin.Find()}
 }
 
-// defaultFlow picks the login flow with the least work for the user: a browser
-// window on the network's own site when we can open one, else a password or
-// email-code flow, else the browser flow (its cookies form can be pasted
-// without a browser; this also keeps X off its password flow if upstream ever
-// lists that first), else the connector's first advertised flow.
+const existingFlow = "existing"
+
+func (t *Tools) canOpenInbox(n *Net) bool {
+	return !t.remote && t.browser != "" && n.InboxURL != "" && n.BrowserFlow != "" &&
+		!slices.Contains(n.HiddenFlows, n.BrowserFlow)
+}
+
+// Networks with a regular inbox tab use their local form by default.
+// Only an explicit browser flow should open an isolated window for them.
 func (t *Tools) defaultFlow(n *Net) string {
 	usable := func(id string) bool { return id != "" && !slices.Contains(n.HiddenFlows, id) }
+	if t.canOpenInbox(n) && usable(n.PasswordFlow) {
+		return n.PasswordFlow
+	}
 	if t.browser != "" && usable(n.BrowserFlow) {
 		return n.BrowserFlow
 	}
@@ -87,25 +95,32 @@ func (t *Tools) defaultFlow(n *Net) string {
 	if usable(n.BrowserFlow) {
 		return n.BrowserFlow
 	}
-	if flows := advertisedFlows(n); len(flows) > 0 {
+	if flows := t.advertisedFlows(n); len(flows) > 0 {
 		return flows[0].ID
 	}
 	return ""
 }
 
 // advertisedFlows leaves out HiddenFlows (they need developer credentials).
-func advertisedFlows(n *Net) []bridgev2.LoginFlow {
+func (t *Tools) advertisedFlows(n *Net) []bridgev2.LoginFlow {
 	var out []bridgev2.LoginFlow
 	for _, f := range n.Bridge.Network.GetLoginFlows() {
 		if !slices.Contains(n.HiddenFlows, f.ID) {
 			out = append(out, f)
 		}
 	}
+	if t.canOpenInbox(n) {
+		out = append(out, bridgev2.LoginFlow{ID: existingFlow,
+			Name: l10n.Unlocalized("Use regular browser profile"), Description: l10n.Unlocalized("Open the regular inbox tab and finish linking manually in the local form.")})
+	}
 	return out
 }
 
 // loginNote says how the default flow works.
 func (t *Tools) loginNote(n *Net) string {
+	if t.canOpenInbox(n) {
+		return n.Note
+	}
 	if t.defaultFlow(n) == n.PasswordFlow && n.PasswordNote != "" {
 		return n.PasswordNote
 	}
@@ -182,7 +197,7 @@ func (t *Tools) Register(s *server.MCPServer) {
 	var netLines []string
 	for _, n := range t.nets {
 		var flows []string
-		for _, f := range advertisedFlows(n) {
+		for _, f := range t.advertisedFlows(n) {
 			flows = append(flows, fmt.Sprintf("%q", f.ID))
 		}
 		netLines = append(netLines, fmt.Sprintf("%s (%s): default flow %q: %s (flows %s)",
@@ -211,6 +226,8 @@ func (t *Tools) Register(s *server.MCPServer) {
 	// Chats
 	netFilter := mcp.WithString("network", mcp.Description("Only this network"))
 	s.AddTool(mcp.NewTool("chats_list", mcp.WithDescription("List chats across all networks, most recently active first."),
+		mcp.WithString("login_id", mcp.Description("Only chats for this login from accounts_list. Requires network. Results indicate whether history is shared across logins.")),
+		mcp.WithBoolean("exclusive_only", mcp.Description("Only chats whose history belongs to this login alone. Requires login_id and network.")),
 		mcp.WithNumber("limit", mcp.Description("Max chats (default 30)")), netFilter), t.chatsList)
 	s.AddTool(mcp.NewTool("chats_search", mcp.WithDescription("Find chats whose name contains the query."),
 		mcp.WithString("query", mcp.Required(), mcp.Description("Text to look for in chat names")),
@@ -263,7 +280,7 @@ func (t *Tools) networksList(ctx context.Context, _ mcp.CallToolRequest) (*mcp.C
 	var out []map[string]any
 	for _, n := range t.nets {
 		var flows []map[string]string
-		for _, f := range advertisedFlows(n) {
+		for _, f := range t.advertisedFlows(n) {
 			flows = append(flows, map[string]string{"id": f.ID, "name": fmt.Sprint(f.Name), "description": fmt.Sprint(f.Description)})
 		}
 		out = append(out, map[string]any{"network": n.ID, "name": n.Name, "login": t.loginNote(n),
@@ -301,6 +318,13 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if flow == "" {
 		flow = t.defaultFlow(n)
 	}
+	var inboxURL string
+	if flow == existingFlow {
+		if !t.canOpenInbox(n) {
+			return errResult("the existing flow requires a supported network and a local browser")
+		}
+		flow, inboxURL = n.BrowserFlow, n.InboxURL
+	}
 	user, err := n.user(ctx)
 	if err != nil {
 		return nil, err
@@ -318,8 +342,13 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
 	// Connectors log through the context; without a logger their warnings vanish.
 	loginCtx = n.Bridge.Log.With().Str("login_network", n.ID).Logger().WithContext(loginCtx)
-	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser}
+	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser, inboxURL: inboxURL}
 	ls := t.login
+	// Keep a password challenge or a failed form from ever switching a
+	// regular tab to an isolated window without an explicit flow change.
+	if inboxURL != "" || (t.canOpenInbox(n) && flow == n.PasswordFlow) {
+		ls.tabBrowser, ls.browser = t.browser, ""
+	}
 	t.mu.Unlock()
 	if err := ls.transition(nil, func() (*bridgev2.LoginStep, error) { return proc.Start(loginCtx) }); err != nil {
 		ls.logFailure("Could not start the sign-in", err, nil)
@@ -374,12 +403,15 @@ func (t *Tools) accountLogout(ctx context.Context, req mcp.CallToolRequest) (*mc
 // ---------- chats ----------
 
 type chatSummary struct {
-	ID       string `json:"chat_id"`
-	Network  string `json:"network"`
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	LastTime string `json:"last_message_at,omitempty"`
-	ts       int64
+	ID         string `json:"chat_id"`
+	Network    string `json:"network"`
+	LoginID    string `json:"login_id,omitempty"`
+	LoginScope string `json:"login_scope,omitempty"`
+	shared     bool
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	LastTime   string `json:"last_message_at,omitempty"`
+	ts         int64
 }
 
 func chatType(p *bridgev2.Portal) string {
@@ -412,6 +444,7 @@ func (t *Tools) chats(ctx context.Context, netID string, filter func(*bridgev2.P
 				continue
 			}
 			c := chatSummary{ID: p.MXID.String(), Network: n.ID, Name: p.Name, Type: chatType(p), ts: activity[p.MXID]}
+			c.shared = p.Receiver == ""
 			if c.ts > 0 {
 				c.LastTime = time.UnixMilli(c.ts).Format(time.RFC3339)
 			}
@@ -426,11 +459,57 @@ func (t *Tools) chats(ctx context.Context, netID string, filter func(*bridgev2.P
 }
 
 func (t *Tools) chatsList(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	chats, err := t.chats(ctx, req.GetString("network", ""), nil, req.GetInt("limit", 30))
+	netID, loginID := req.GetString("network", ""), req.GetString("login_id", "")
+	exclusive := req.GetBool("exclusive_only", false)
+	if exclusive && loginID == "" {
+		return errResult("exclusive_only requires login_id and network")
+	}
+	var filter func(*bridgev2.Portal) bool
+	if loginID != "" {
+		n := t.netByID(netID)
+		if n == nil {
+			return errResult("login_id requires a known network")
+		}
+		login, err := n.Bridge.GetExistingUserLoginByID(ctx, networkid.UserLoginID(loginID))
+		if err != nil {
+			return nil, err
+		}
+		if login == nil || login.UserMXID != n.MC.UserMXID {
+			return errResult("unknown login_id on %s", netID)
+		}
+		// Shared rooms have no receiver. Only include them when the bridge
+		// records this login as a participant.
+		var shared map[networkid.PortalKey]bool
+		if !exclusive {
+			memberships, err := n.Bridge.DB.UserPortal.GetAllForLogin(ctx, login.UserLogin)
+			if err != nil {
+				return nil, err
+			}
+			shared = make(map[networkid.PortalKey]bool)
+			for _, m := range memberships {
+				if m.Portal.Receiver == "" {
+					shared[m.Portal] = true
+				}
+			}
+		}
+		filter = func(p *bridgev2.Portal) bool {
+			return string(p.Receiver) == loginID || shared[p.PortalKey]
+		}
+	}
+	chats, err := t.chats(ctx, netID, filter, req.GetInt("limit", 30))
 	if err != nil {
 		return nil, err
 	} else if len(chats) == 0 {
 		return mcp.NewToolResultText("No chats yet. They appear as messages arrive or history syncs."), nil
+	}
+	if loginID != "" {
+		for i := range chats {
+			chats[i].LoginID = loginID
+			chats[i].LoginScope = "exclusive"
+			if chats[i].shared {
+				chats[i].LoginScope = "shared"
+			}
+		}
 	}
 	return jsonResult(chats)
 }
@@ -612,6 +691,14 @@ func (t *Tools) messagesRead(ctx context.Context, req mcp.CallToolRequest) (*mcp
 			}
 		} else if len(msgs) < limit {
 			msgs = append(msgs, e)
+		}
+	}
+	// A burst of reactions can fill the whole event window. Keep the
+	// reaction annotations bounded, but still return the requested messages.
+	if len(msgs) < limit && len(evts) == limit*3 {
+		msgs, err = n.MC.Store.RecentEvents(ctx, p.MXID, []string{event.EventMessage.Type}, limit, before)
+		if err != nil {
+			return nil, err
 		}
 	}
 	var out []map[string]any
