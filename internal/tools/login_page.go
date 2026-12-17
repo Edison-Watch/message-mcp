@@ -19,6 +19,8 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	qrcode "github.com/skip2/go-qrcode"
 	"maunium.net/go/mautrix/bridgev2"
+
+	"github.com/Edison-Watch/message-mcp/internal/browserlogin"
 )
 
 // renderPage writes the sign-in page. It sets the brand, so every page has
@@ -149,8 +151,8 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	step, err := ls.step, ls.err
-	// A cookies step of a network with browser sign-in (LinkedIn) runs in a
-	// window on the user's computer; the sign-in page is the fallback.
+	// Only isolated windows support automatic capture. Regular tabs use the
+	// local form and are never connected to the capture machinery.
 	var browserErr error
 	if err == nil && step != nil && step.Type == bridgev2.LoginStepTypeCookies && step.CookiesParams != nil && ls.ctx.Err() == nil {
 		if ls.browser != "" && ls.net.BrowserFlow != "" {
@@ -183,6 +185,19 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 			return errResult("could not open the sign-in page; restart account linking")
 		}
 		ls.page = page
+		// Launch once, after the form is ready. Status polling reuses both.
+		if ls.tabBrowser != "" && ls.formHost == nil {
+			target := page.url
+			if ls.inboxURL != "" {
+				target = ls.inboxURL
+			}
+			go func() {
+				err := browserlogin.OpenTab(page.ctx, ls.tabBrowser, target)
+				ls.mu.Lock()
+				ls.tabOpenErr = err
+				ls.mu.Unlock()
+			}()
+		}
 	}
 	if ls.verifying {
 		return jsonResult(map[string]string{"network": ls.net.ID, "status": "processing", "next": "The network is checking what the user entered. Poll account_login_status."})
@@ -197,7 +212,18 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	if browserErr != nil {
 		extra["note"] = "The sign-in window did not finish (" + browserErr.Error() + "), so the sign-in page is the fallback. Restarting account_login_start opens a new window."
 	}
-	if !needsLocalForm(step) && step.Type == bridgev2.LoginStepTypeUserInput {
+	if ls.inboxURL != "" && step.Type == bridgev2.LoginStepTypeCookies {
+		extra["browser_url"] = ls.inboxURL
+		extra["next"] = "The regular browser tab does not automatically link the account. Give the user login_url to finish linking locally. Never ask for credentials in chat. Poll account_login_status."
+		if ls.tabOpenErr != nil {
+			extra["note"] = "Could not launch the browser. Open browser_url in your signed-in browser."
+		}
+	} else if ls.tabBrowser != "" && ls.inboxURL == "" && step.Type != bridgev2.LoginStepTypeDisplayAndWait {
+		extra["next"] = "Finish sign-in in the regular browser tab. If it doesn't open, give the user login_url. Keep passwords and codes out of chat. Poll account_login_status."
+		if ls.tabOpenErr != nil {
+			extra["note"] = "Could not open the browser. Use login_url to finish signing in."
+		}
+	} else if !needsLocalForm(step) && step.Type == bridgev2.LoginStepTypeUserInput {
 		extra["next"] = "The user can answer this on the sign-in page (login_url), or you can ask them and call account_login_submit. Then poll account_login_status."
 	} else if step.Type != bridgev2.LoginStepTypeDisplayAndWait {
 		extra["next"] = "Give the user login_url (the same link as before, if they already have it). They finish every step there. Poll account_login_status until it is complete."

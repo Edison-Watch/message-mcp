@@ -8,12 +8,15 @@ import "maunium.net/go/mautrix/bridgev2"
 // Prefs are a network's login preferences. The zero value keeps the
 // connector's own flows and steps unchanged.
 type Prefs struct {
-	// BrowserFlow is the default flow when message-mcp can open a browser on
-	// the user's machine: a cookies step whose values are read from a window
+	// BrowserFlow uses an isolated window. It is the local default unless
+	// InboxURL and PasswordFlow are set. It reads a cookies step's values
 	// on the network's own sign-in page. Without a browser it is still the
 	// default if there is no PasswordFlow; its cookies are then pasted into a
 	// one-use form. Networks without it keep the pasted-cookie form.
 	BrowserFlow string
+	// InboxURL enables a local "existing" flow and prefers PasswordFlow
+	// in a regular tab. Only the explicit existing flow opens this inbox URL.
+	InboxURL string
 	// SiteDomains, if set, let a cookies step on one of these sites (each
 	// with its subdomains, e.g. facebook.com and its CDNs) run in the
 	// server's browser, shown on the sign-in page: the user signs in on the

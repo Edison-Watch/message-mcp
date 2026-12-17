@@ -55,6 +55,11 @@ type loginSession struct {
 	// browser, when set, opens sign-in windows for cookies steps (local mode).
 	browser string
 	capture *browserCapture
+	// A regular tab is never attached to or closed by the server. By
+	// default open the loopback form, or the inbox if explicitly requested.
+	tabBrowser string
+	inboxURL   string
+	tabOpenErr error
 }
 
 func (ls *loginSession) currentStep() *bridgev2.LoginStep {

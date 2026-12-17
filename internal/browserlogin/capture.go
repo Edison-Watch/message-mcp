@@ -122,7 +122,8 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	live.starting.Add(1)
 	live.Unlock()
 	defer live.starting.Done()
-	dir, err := os.MkdirTemp("", profilePrefix)
+	// Smoke tests confine only throwaway profiles to their cleanup directory.
+	dir, err := os.MkdirTemp(os.Getenv("MESSAGE_MCP_BROWSER_TMPDIR"), profilePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +152,7 @@ func Start(ctx context.Context, browserPath string, p *bridgev2.LoginCookiesPara
 	}
 	args = append(args, "about:blank")
 	cmd := exec.Command(browserPath, args...)
+	cmd.Env = browserEnv()
 	var pipe transport
 	closeChild := func() {}
 	if usePipe {

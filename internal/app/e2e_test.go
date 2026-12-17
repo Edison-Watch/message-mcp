@@ -499,3 +499,32 @@ func TestSealGateCatalogMatchesRemoteTools(t *testing.T) {
 		t.Fatalf("catalog id/auth: %q %q (id must equal the default EDISON_JWT_AUDIENCE)", entry.ID, entry.Auth)
 	}
 }
+
+// The smoke driver must not report a readable chat on a different login.
+func TestChatsListForLogin(t *testing.T) {
+	h := setup(t, policy.DefaultConfig())
+	a := h.link("alpha", "first")
+	b := h.link("alpha", "second")
+	h.fakes["alpha"].Receive(a, "one", "sender", "Sender", "first", nil, false)
+	h.fakes["alpha"].Receive(b, "two", "sender", "Sender", "second", nil, false)
+	first := h.chatOn("alpha", "Chat one")
+	second := h.chatOn("alpha", "Chat two")
+	for login, want := range map[string]string{"first": first.ID, "second": second.ID} {
+		for _, limit := range []int{1, 5} {
+			rows := decode[[]map[string]string](t, h.ok("chats_list", map[string]any{
+				"network": "alpha", "login_id": login, "limit": limit,
+			}))
+			if len(rows) != 1 || rows[0]["chat_id"] != want || rows[0]["login_id"] != login {
+				t.Fatalf("wrong account for %s: %+v", login, rows)
+			}
+		}
+	}
+	for _, network := range []string{"", "beta", "unknown"} {
+		if _, failed := h.call("chats_list", map[string]any{"network": network, "login_id": "first"}); !failed {
+			t.Errorf("accepted login on %q", network)
+		}
+	}
+	if len(h.chats()) != 2 {
+		t.Fatal("unfiltered list must still include both accounts")
+	}
+}
