@@ -15,33 +15,23 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 | Runs on | Your computer | A server ([Dockerfile](Dockerfile), e.g. Railway) |
 | Users | Just you | Many, each kept apart |
 | Connect with | stdio | HTTPS, through SealGate or OAuth |
-| Setup | [Install](#install) | [docs/REMOTE.md](docs/REMOTE.md) |
+| Setup | [Connect](#connect) | [Connect](#connect), or host your own: [docs/REMOTE.md](docs/REMOTE.md) |
 
-## Full or lite
+## Connect
 
-![Full: 8 apps, 29 MB. Lite: no Telegram or LINE, 18 MB](docs/variants.png)
+**Cloud:** add this MCP URL to your client, through [SealGate](https://sealgate.ai):
 
-Lite leaves out Telegram and LINE: `brew install message-mcp-lite`, or set `MESSAGE_MCP_VARIANT=lite` with npx. Sizes are downloads; on disk it is 89 MB vs 50 MB.
-
-## Install
-
-Claude Desktop (`claude_desktop_config.json`):
-
-```json
-{ "mcpServers": { "messages": { "command": "npx", "args": ["-y", "@edison-watch/message-mcp"] } } }
+```
+https://message-mcp-production.up.railway.app/mcp
 ```
 
-Homebrew (macOS, Linux):
+**Local:** run it as a stdio MCP server, with this command:
 
 ```bash
-brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp
+npx -y @edison-watch/message-mcp
 ```
 
-```bash
-brew install message-mcp
-```
-
-npx and Homebrew download release binaries, so they work from the first tagged release. Until then, build from source: [docs/BUILDING.md](docs/BUILDING.md).
+Or `brew install message-mcp` after `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp`. These download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md). For a smaller download (18 MB instead of 29 MB) without Telegram and LINE, use the lite build: `MESSAGE_MCP_VARIANT=lite` or `brew install message-mcp-lite`.
 
 Then ask your agent to link an account. It walks you through the QR code, phone code or sign-in page.
 

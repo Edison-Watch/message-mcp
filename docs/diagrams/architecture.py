@@ -1,7 +1,6 @@
-"""Generates the three README overview images as HTML:
+"""Generates the two README overview images as HTML:
   architecture  agent -> message-mcp -> every messaging app
   modes         local vs cloud
-  variants      full vs lite
 Render each with render.js (sizes in overview.sizes)."""
 from panel_kit import *
 
@@ -112,15 +111,5 @@ for tag, sub, y0, u, tool, rep in rows:
                  + T(cx0 + 390, iy + 76, "one folder per user", 12, GR, "middle", mono=True))
         B.append(arrow(cx0 + 612, mid, AX - 24, mid, CY, 2.5, both=True))
 SIZES["modes"] = page_html("modes", 1580, 930, "".join(B), H_)
-
-# ---------- 3. full vs lite (one slim strip) ----------
-B = []
-for tag, x0, mb, nets in (("FULL", 60, 29, CORE), ("LITE", 820, 18, [n for n in CORE if n not in FULL_ONLY])):
-    B.append(f'<rect x="{x0}" y="30" width="700" height="90" fill="none" stroke="{CY}" stroke-width="1.5"/>'
-             f'<rect x="{x0+.75}" y="30.75" width="58" height="24" fill="{CY}"/>' + T(x0 + 10, 48, tag, 13, BK, weight=700, mono=True))
-    for i, n in enumerate(nets):
-        B.append(logo(n, x0 + 80 + i * 52, 53, 44))
-    B.append(T(x0 + 680, 84, f"{mb} MB", 26, WH, "end", 800, True))
-SIZES["variants"] = page("variants", 1580, 150, "".join(B))
 
 open(os.path.join(HERE, "overview.sizes"), "w").write("".join(f"{k} {w} {h}\n" for k, (w, h) in SIZES.items()))
