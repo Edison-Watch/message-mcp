@@ -1,4 +1,4 @@
-# message-mcp
+<h1><img src="sealgate/message-mcp.svg" width="44" align="top" alt=""> message-mcp</h1>
 
 Safe, policy-checked access to your own messaging accounts for AI agents, through one MCP server.
 

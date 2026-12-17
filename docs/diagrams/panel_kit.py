@@ -58,3 +58,18 @@ def logo(n, x, y, s=56, dim=False):
     return (f'<g opacity="{.55 if dim else 1}"><rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{s*.24:.1f}" fill="{bg}"{stroke}/>'
             f'<svg x="{x+o:.1f}" y="{y+o:.1f}" width="{g:.1f}" height="{g:.1f}" viewBox="0 0 24 24"><path d="{d}" fill="{"#555" if dim else "#fff"}"/></svg></g>')
 def name(n): return BRANDS[n]["title"]
+
+# message-mcp's own logo: the SealGate catalog icon, one source for both
+_MM = open(os.path.join(HERE, "..", "..", "sealgate", "message-mcp.svg")).read()
+_MM_INNER = _re.search(r"<svg[^>]*>(.*)</svg>", _MM, _re.S).group(1)
+
+
+def mm_logo(x, y, s=64, edge=True):
+    """message-mcp logo at (x, y), s px square. edge draws a faint outline so the black tile reads on black."""
+    e = f'<rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{s*14/64:.1f}" fill="none" stroke="{CY}" stroke-opacity=".35" stroke-width="1.5"/>' if edge else ""
+    return f'<svg x="{x}" y="{y}" width="{s}" height="{s}" viewBox="0 0 64 64">{_MM_INNER}</svg>' + e
+
+
+def mm_logo_html(s=32):
+    """The same logo as inline HTML, for the MacBook screen."""
+    return _MM.replace("<svg ", f'<svg width="{s}" height="{s}" style="flex:none;border-radius:{s*14/64:.0f}px" ', 1)

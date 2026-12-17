@@ -37,8 +37,10 @@ B = [title("One server, every messaging app", "ARCHITECTURE")]
 B.append(box(60, 160, 200, 230, CY, "AGENT") + node(160, 215, "bot", "Agent", "Claude, ChatGPT, ...", 64))
 B.append(arrow(266, 275, 404, 275, CY, both=True) + chip(335, 258, "MCP", CY))
 B.append(box(410, 140, 400, 270, CY, "MESSAGE-MCP"))
-B.append(I("shield", 450, 205, 52, CY) + label(520, 228, "policy gate", 20, WH, "start", 700) + label(520, 252, "every send checked", 13, GR, "start", 400, True))
-B.append(I("lock", 450, 300, 52, CY) + label(520, 323, "encrypted storage", 20, WH, "start", 700) + label(520, 347, "sessions and messages", 13, GR, "start", 400, True))
+B.append(mm_logo(442, 206, 96) + label(490, 336, "message-mcp", 16, WH, w=700) + label(490, 356, "one binary", 12, GR, w=400, mono=True))
+B.append(f'<line x1="566" y1="190" x2="566" y2="370" stroke="{GR}" stroke-opacity=".35" stroke-width="1"/>')
+B.append(I("shield", 590, 204, 44, CY) + label(646, 224, "policy gate", 17, WH, "start", 700) + label(646, 245, "every send checked", 12, GR, "start", 400, True))
+B.append(I("lock", 590, 296, 44, CY) + label(646, 316, "encrypted storage", 17, WH, "start", 700) + label(646, 337, "sessions, messages", 12, GR, "start", 400, True))
 B.append(arrow(816, 275, 944, 275, CY, both=True))
 for i, n in enumerate(CORE):
     x = 1010 + (i % 4) * 130; y = 150 + (i // 4) * 140
@@ -81,10 +83,12 @@ def apps_col(x, cy, s=40, gap=10):
     return "".join(logo(n, x + (i % 2) * (s + gap), top + (i // 2) * (s + gap), s) for i, n in enumerate(CORE))
 
 
-def under(x1, x2, y, t):
-    """Bracket under a part of the picture, with a short caption."""
+def under(x1, x2, y, t, logo=False):
+    """Bracket under a part of the picture, with a short caption (and the message-mcp logo before it)."""
+    tx = (x1 + x2) / 2 + (16 if logo else 0); tw = len(t) * 8.4
+    lg = mm_logo(tx - tw / 2 - 34, y + 18, 26, edge=False) if logo else ""
     return (f'<path d="M{x1} {y}V{y+10}H{x2}V{y}" fill="none" stroke="{CY}" stroke-width="2"/>'
-            + T((x1 + x2) / 2, y + 36, t, 14, CY, "middle", 700, True))
+            + lg + T(tx, y + 36, t, 14, CY, "middle", 700, True))
 
 
 W2, H2, AX2 = 800, 400, 690
@@ -92,8 +96,8 @@ W2, H2, AX2 = 800, 400, 690
 # local: the MacBook runs message-mcp, then straight to the apps
 LW = 440; LH = LW * DEVICE_H / DEVICE_W; top = 30; mid = top + LH / 2
 B = [arrow(LW + 46, mid, AX2 - 14, mid, CY, 2.5, both=True) + chip((LW + 46 + AX2) / 2, mid - 18, "direct", CY),
-     apps_col(AX2, mid), under(50, LW + 10, top + LH + 22, "message-mcp runs on your computer")]
-H_ = macbook(30, top, LW, claude_screen("Tell Sam on WhatsApp I'm 10 min late", "message-mcp · messages_send ✓", "Sent to Sam on WhatsApp."), uid="local", chassis="silver")
+     apps_col(AX2, mid), under(50, LW + 10, top + LH + 22, "message-mcp runs on your computer", logo=True)]
+H_ = macbook(30, top, LW, claude_screen("Tell Sam on WhatsApp I'm 10 min late", mm_logo_html(34) + "messages_send ✓", "Sent to Sam on WhatsApp."), uid="local", chassis="silver")
 SIZES["local"] = page_html("local", W2, H2, "".join(B), H_)
 
 # cloud: the agent can live anywhere; message-mcp and SealGate sit in the cloud
@@ -106,10 +110,10 @@ iy = mid - 6
 B.append(I("shield", cx0 + 96, iy - 26, 48, CY) + T(cx0 + 120, iy + 46, "SealGate", 15, WH, "middle", 700)
          + T(cx0 + 120, iy + 64, "or OAuth", 11, GR, "middle", mono=True))
 B.append(arrow(cx0 + 158, iy - 2, cx0 + 232, iy - 2, CY, 2.5, both=True))
-B.append(I("server", cx0 + 256, iy - 26, 48, CY) + T(cx0 + 280, iy + 46, "message-mcp", 15, WH, "middle", 700)
+B.append(mm_logo(cx0 + 254, iy - 28, 52) + T(cx0 + 280, iy + 46, "message-mcp", 15, WH, "middle", 700)
          + T(cx0 + 280, iy + 64, "one folder per user", 11, GR, "middle", mono=True))
 B.append(arrow(cx0 + 418, mid, AX2 - 14, mid, CY, 2.5, both=True) + apps_col(AX2, mid))
-B.append(under(cx0 + 40, cx0 + cw - 30, cy0 + ch + 22, "message-mcp runs in the cloud"))
+B.append(under(cx0 + 40, cx0 + cw - 30, cy0 + ch + 22, "message-mcp runs in the cloud", logo=True))
 SIZES["cloud"] = page_html("cloud", W2, H2, "".join(B), "")
 
 open(os.path.join(HERE, "overview.sizes"), "w").write("".join(f"{k} {w} {h}\n" for k, (w, h) in SIZES.items()))
