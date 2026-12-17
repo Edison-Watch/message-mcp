@@ -116,4 +116,83 @@ B.append(arrow(cx0 + 418, mid, AX2 - 14, mid, CY, 2.5, both=True) + apps_col(AX2
 B.append(under(cx0 + 40, cx0 + cw - 30, cy0 + ch + 22, "message-mcp runs in the cloud", logo=True))
 SIZES["cloud"] = page_html("cloud", W2, H2, "".join(B), "")
 
+# ---------- 3. examples: the request, the tools, and the chat it lands in ----------
+from iphone import iphone, chat_screen, DEVICE_W as PW, DEVICE_H as PH
+
+
+def bubble(cx, y, w, h, t):
+    """The user's request, as a chat bubble centred on cx."""
+    x = cx - w / 2
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="20" fill="#2a2a28" stroke="#3a3a37"/>'
+            + T(cx, y + h / 2 + 8, t, 22, WH, "middle", 500))
+
+
+def tool(x, y, t):
+    """A message-mcp tool call chip; returns (svg, width)."""
+    w = len(t) * 11.4 + 26
+    return (f'<rect x="{x}" y="{y}" width="{w:.0f}" height="36" rx="7" fill="{BK}" stroke="{CY}" stroke-width="1.5"/>'
+            + T(x + w / 2, y + 24, t, 17, CY, "middle", 700, True)), w
+
+
+EX = [
+    dict(req="What did I miss today?", tools=["chats_list", "messages_read"], app="telegram", ok=True,
+         out=("3 chats need a reply", "Team standup, Sam, Priya"),
+         screen=chat_screen("telegram", "Team standup", "5 members", "TS", "#e17076", [
+             ("date", None, "Yesterday", None),
+             ("in", ("Leo", "#3f8ae0"), "Shipped the new onboarding flow", "17:40"),
+             ("out", None, "Nice work!", "17:52"),
+             ("date", None, "3 unread messages", None),
+             ("in", ("Maya", "#d65d4a"), "Standup moved to 10:30", "9:12"),
+             ("in", ("Leo", "#3f8ae0"), "Can someone review my PR first?", "9:20"),
+             ("in", ("Maya", "#d65d4a"), "Are you joining today?", "9:31")])),
+    dict(req="Tell Priya Thursday 3pm works", tools=["messages_reply"], app="linkedin", ok=True,
+         out=("Replied in her chat", "policy check passed"),
+         screen=chat_screen("linkedin", "Priya Shah", "Head of Partnerships", "PS", "#c37d16", [
+             ("date", None, "LAST WEEK", None),
+             ("out", None, "Thanks for the intro, Priya. Keen to chat about the partnership.", "Tue"),
+             ("date", None, "TODAY", None),
+             ("in", None, "Great to meet you last week! Does Thursday 3pm work for a call?", "9:30"),
+             ("out", None, "Thursday 3pm works. Talk then!", "9:41")])),
+    dict(req="Send the launch post to all 40 contacts", tools=["messages_send"], app="whatsapp", ok=False,
+         out=("Your account stays safe", "40 identical WhatsApp sends look like spam"),
+         screen=chat_screen("whatsapp", "Alex Kim", "last seen today at 9:02", "AK", "#7c8ea0", [
+             ("date", None, "Yesterday", None),
+             ("in", None, "Are you coming to the launch?", "18:03"),
+             ("out", None, "Wouldn't miss it", "18:10"),
+             ("in", None, "See you there!", "18:11")])),
+]
+W3, CW, PWID = 1580, 527, 320
+PHH = PWID * PH / PW
+Y_REQ, Y_TOOL, Y_PHONE = 120, 222, 300
+H3 = int(Y_PHONE + PHH + 100)
+B, HTML = [title("What it looks like", "EXAMPLES")], []
+for i, e in enumerate(EX):
+    cx = CW * i + CW / 2
+    col = GN if e["ok"] else CY
+    B.append(T(cx - 245, Y_REQ - 10, f"0{i+1}", 16, GR, weight=700, mono=True))
+    B.append(bubble(cx, Y_REQ, 470, 64, e["req"]))
+    chips = [tool(0, 0, t) for t in e["tools"]]
+    row_w = 40 + 12 + sum(w for _, w in chips) + 8 * (len(chips) - 1) + 12 + 34 + 10 + 38
+    x = cx - row_w / 2
+    B.append(arrow(cx, Y_REQ + 68, cx, Y_TOOL - 6, CY, 2))
+    B.append(mm_logo(x, Y_TOOL, 40)); x += 52
+    for t in e["tools"]:
+        c, w = tool(x, Y_TOOL + 2, t); B.append(c); x += w + 8
+    x += 4
+    B.append(arrow(x, Y_TOOL + 20, x + 34, Y_TOOL + 20, col, 2.5)); x += 44
+    B.append(logo(e["app"], x, Y_TOOL + 1, 38) if e["ok"] else I("shield", x, Y_TOOL + 1, 38, CY))
+    B.append(arrow(cx, Y_TOOL + 46, cx, Y_PHONE - 8, col, 2, dash='' if e["ok"] else 'stroke-dasharray="6 5"'))
+    HTML.append(iphone(cx - PWID / 2, Y_PHONE, PWID, e["screen"], dim=not e["ok"]))
+    if not e["ok"]:
+        shield = ('<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+                  '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>') % CY
+        HTML.append(f'<div style="position:absolute;left:{cx-130:.0f}px;top:{Y_PHONE+PHH/2-150:.0f}px;width:260px;padding:14px 0 12px;'
+                    f'border:2px solid {CY};border-radius:12px;background:#031312;color:{CY};text-align:center;font-family:Inter,Arial,sans-serif">'
+                    f'{shield}<div style="font-weight:800;font-size:20px;letter-spacing:.4px;margin-top:4px">BAN RISK AVOIDED</div>'
+                    f'<div style="font-size:14px;color:{GR};margin-top:4px">held by the policy gate</div></div>')
+    mark = I("shield", cx - 150, Y_PHONE + PHH + 24, 26, col) if not e["ok"] else ""
+    B.append(mark + T(cx + (14 if not e["ok"] else 0), Y_PHONE + PHH + 44, ("✓ " if e["ok"] else "") + e["out"][0], 22, col, "middle", 700))
+    B.append(T(cx, Y_PHONE + PHH + 72, e["out"][1], 15, GR, "middle", mono=True))
+SIZES["examples"] = page_html("examples", W3, H3, "".join(B), "".join(HTML))
+
 open(os.path.join(HERE, "overview.sizes"), "w").write("".join(f"{k} {w} {h}\n" for k, (w, h) in SIZES.items()))
