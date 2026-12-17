@@ -2,7 +2,7 @@
 
 Safe, policy-checked access to your own messaging accounts for AI agents, through one MCP server.
 
-Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or LINE (plus Signal and Slack as extras), and your agent can read, search, reply, react and send media. Every send is checked by a policy gate and logged.
+Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or LINE, and your agent can read, search, reply, react and send media. Every send is checked by a policy gate and logged.
 
 ![One server, every messaging app](docs/architecture.png)
 
@@ -68,14 +68,13 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 | Network | Local | Cloud |
 |---|---|---|
 | WhatsApp | QR, or a pairing code typed on the phone | same |
-| Signal, Google Messages | QR from the phone app | same |
+| Google Messages | QR from the phone app | same |
 | LINE | QR from the phone app (or email, password and PIN) | same |
 | Telegram | Phone number, code, then 2FA password if set | same, on a sign-in page |
 | LinkedIn | Browser window on linkedin.com | Email and password, then any code |
 | X | Browser window on x.com | Paste the `ct0` and `auth_token` cookies |
 | Messenger | Email and password, then the secure storage PIN | same; "Verify with Google" runs in a server-side browser |
 | Instagram | Browser cookies | same |
-| Slack (extra) | Browser window | Email code |
 
 In the cloud, passwords, codes and cookies go into a one-time sign-in page, never the chat. Telegram needs an app ID and hash from [my.telegram.org](https://my.telegram.org).
 
@@ -103,7 +102,7 @@ In the cloud, passwords, codes and cookies go into a one-time sign-in page, neve
 
 ## Status
 
-Done: one binary, 10 networks, 20 tools, policy gate, encrypted storage, cloud mode. Next: live tests on every network ([checklist](docs/TESTING-M2.md)) and packaging.
+Done: one binary, 8 networks, 20 tools, policy gate, encrypted storage, cloud mode. Next: live tests on every network ([checklist](docs/TESTING-M2.md)) and packaging.
 
 Docs: [SPEC](docs/SPEC.md) · [BUILDING](docs/BUILDING.md) · [REMOTE](docs/REMOTE.md) · [RELEASING](docs/RELEASING.md) · [TESTING](docs/TESTING-M2.md)
 

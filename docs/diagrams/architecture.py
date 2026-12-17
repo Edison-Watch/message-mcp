@@ -41,11 +41,10 @@ B.append(box(410, 140, 400, 270, CY, "MESSAGE-MCP"))
 B.append(I("shield", 450, 205, 52, CY) + label(520, 228, "policy gate", 20, WH, "start", 700) + label(520, 252, "every send checked", 13, GR, "start", 400, True))
 B.append(I("lock", 450, 300, 52, CY) + label(520, 323, "encrypted storage", 20, WH, "start", 700) + label(520, 347, "sessions and messages", 13, GR, "start", 400, True))
 B.append(arrow(816, 275, 944, 275, CY, both=True))
-for i, n in enumerate(NETS):
-    x = 975 + (i % 5) * 112; y = 150 + (i // 5) * 140
-    B.append(logo(n, x, y, 64, n in OPTIONAL) + label(x + 32, y + 90, name(n), 12, GR if n in OPTIONAL else WH, w=600))
-B.append(logo("signal", 60, 450, 18, True) + label(88, 464, "OPTIONAL: BUILD FROM SOURCE", 12, GR, "start", 700, True))
-SIZES["architecture"] = page("architecture", 1580, 500, "".join(B))
+for i, n in enumerate(CORE):
+    x = 1010 + (i % 4) * 130; y = 150 + (i // 4) * 140
+    B.append(logo(n, x, y, 64) + label(x + 32, y + 90, name(n), 12, WH, w=600))
+SIZES["architecture"] = page("architecture", 1580, 450, "".join(B))
 
 # ---------- 2. local vs cloud ----------
 from macbook import macbook, claude_screen, DEVICE_W, DEVICE_H
