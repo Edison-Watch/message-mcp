@@ -1,6 +1,6 @@
 name: build
 
-# Reusable: the cgo build of the server, for linux/amd64 (where it runs).
+# Reusable: native cgo builds for every release platform.
 on:
   workflow_call:
     inputs:
@@ -8,14 +8,43 @@ on:
         description: Version stamped into the binary
         required: true
         type: string
+      native:
+        description: Also build darwin and windows (false = linux only)
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    name: linux/amd64
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          NATIVE: ${{ inputs.native }}
+        run: |
+          all='[
+            {"runner":"ubuntu-latest","goos":"linux","goarch":"amd64","smoke":true},
+            {"runner":"ubuntu-24.04-arm","goos":"linux","goarch":"arm64","smoke":true},
+            {"runner":"macos-latest","goos":"darwin","goarch":"arm64","smoke":true},
+            {"runner":"macos-latest","goos":"darwin","goarch":"amd64","cc":"clang -arch x86_64","smoke":false},
+            {"runner":"windows-latest","goos":"windows","goarch":"amd64","smoke":true}
+          ]'
+          # Intel Mac binary (darwin/amd64) is cross-built on the arm64 runner with clang.
+          if [ "$NATIVE" = true ]; then filter='.'; else filter='map(select(.goos == "linux"))'; fi
+          echo "matrix=$(jq -c "{include: ($filter)}" <<<"$all")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    name: ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     defaults:
       run:
         shell: bash
@@ -26,16 +55,26 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Build
+        env:
+          CC: ${{ matrix.cc }}
         run: |
+          if [ -z "$CC" ]; then unset CC; fi
           for variant in full lite; do
-            scripts/build.sh linux amd64 "${{ inputs.version }}" dist "$variant"
+            scripts/build.sh "${{ matrix.goos }}" "${{ matrix.goarch }}" "${{ inputs.version }}" dist "$variant"
           done
       - name: Smoke test (both variants start; only full has Telegram and LINE)
+        if: matrix.smoke
         run: |
           for prefix in message-mcp message-mcp-lite; do
             rm -rf smoke && mkdir smoke
-            tar -xzf "dist/$prefix-linux-amd64.tar.gz" -C smoke
-            out=$(./smoke/message-mcp --version)
+            archive="dist/$prefix-${{ matrix.goos }}-${{ matrix.goarch }}"
+            if [ "${{ matrix.goos }}" = windows ]; then
+              7z x -osmoke "$archive.zip" >/dev/null
+              out=$(./smoke/message-mcp.exe --version)
+            else
+              tar -xzf "$archive.tar.gz" -C smoke
+              out=$(./smoke/message-mcp --version)
+            fi
             echo "$out"
             # One command per check: bash -e ignores a failure before && and
             # any command negated with !, so a lite check written with ! could
@@ -50,6 +89,6 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: message-mcp-linux-amd64
+          name: message-mcp-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
           if-no-files-found: error
