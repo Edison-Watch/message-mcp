@@ -6,14 +6,17 @@ Push a version tag; `.github/workflows/release.yml` does the rest:
 git tag v0.3.0 && git push origin v0.3.0
 ```
 
-1. Two variants per platform, `message-mcp-*` (full) and `message-mcp-lite-*` (no Telegram, no LINE), as native builds on GitHub runners: linux amd64/arm64, macOS arm64 + Intel (on an Apple Silicon
-   runner), windows amd64. Each binary is smoke-tested with `--version` where the runner can run it.
+1. Two variants, `message-mcp-*` (full) and `message-mcp-lite-*` (no Telegram, no LINE), built for
+   linux/amd64, where the server runs. Each binary is smoke-tested with `--version`.
 2. `checksums.txt` (SHA-256) and a GitHub release with all archives.
-3. `Formula/message-mcp.rb` and `Formula/message-mcp-lite.rb` regenerated from the checksums and committed to `main`.
-4. The npm launcher `@edison-watch/message-mcp` published at the same version.
+3. The Homebrew formulae (`Formula/message-mcp.rb`, `Formula/message-mcp-lite.rb`) are **disabled**
+   (`if: false` in `release.yml`): `scripts/gen-formula.sh` needs macOS and linux/arm64 archives.
+   Re-enable the step together with those builds.
+4. The npm launcher `@edison-watch/message-mcp` published at the same version. It runs on Linux
+   x86-64 only (`RELEASED` in `npm/bin/message-mcp.js`) and tells users elsewhere to build from source.
 
 Every push to `main` and every PR runs `.github/workflows/ci.yml`: vet, the race-enabled test
-suite (fake-network end-to-end tests included) and the same 5 builds.
+suite (fake-network end-to-end tests included) and the same linux/amd64 build.
 
 ## One-time setup
 

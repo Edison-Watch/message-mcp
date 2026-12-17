@@ -1,7 +1,9 @@
 name: release
 
 # Push a tag like v0.3.0 to publish: the linux/amd64 binaries, checksums,
-# a GitHub release, an updated Homebrew formula, and the npm launcher.
+# a GitHub release, and the npm launcher. (The Homebrew formula step is
+# disabled: it needs macOS and linux/arm64 builds, which build.yml no longer
+# makes.)
 on:
   push:
     tags: ["v*"]
@@ -44,6 +46,9 @@ jobs:
       - name: GitHub release
         run: gh release create "v$VERSION" dist/* --title "v$VERSION" --generate-notes --verify-tag
       - name: Homebrew formula
+        # Disabled while releases are linux/amd64 only: gen-formula.sh needs the
+        # macOS and linux/arm64 archives too. Re-enable with those builds.
+        if: false
         run: |
           mkdir -p Formula
           scripts/gen-formula.sh "$VERSION" dist/checksums.txt full > Formula/message-mcp.rb
