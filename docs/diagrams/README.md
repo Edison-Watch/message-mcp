@@ -8,6 +8,12 @@ helpers are in `panel_kit.py`; `macbook.py` and `iphone.py` port the frames from
 cd docs/diagrams && python3 architecture.py && while read -r n w h; do node render.js "$n" "$w" "$h" || exit $?; done < overview.sizes
 ```
 
+`architecture_prototype.py` writes the original hosted + on-device prototype diagram (`docs/architecture-prototype.png`), shown collapsed in the README. `docs/architecture-light.png` is its light-theme version and has no generator.
+
+```bash
+cd docs/diagrams && python3 architecture_prototype.py && node render.js architecture-prototype 1700 1060
+```
+
 - Palette: Baseline Black `#000000`, Graphene Grey `#9BA4A6`, Core Cyan `#C3FFFD`,
   Wavelength White `#F9F9F9`; Circuit Green / Infra Red only for allowed / blocked.
   Third-party marks (WhatsApp, PostgreSQL) keep their native colors.
