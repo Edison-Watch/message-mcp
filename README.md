@@ -65,7 +65,7 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 
 No unofficial client is ban-proof. Messaging apps ban accounts for how they behave, so message-mcp keeps your agent behaving like you:
 
-- **Your own IP.** Locally it sends from your home IP. In the cloud it sends from one outbound IP (static when configured). Instagram and Messenger can instead go through a proxy you set in `MESSAGE_MCP_PROXY`; use one with a fixed IP, not a rotating one.
+- **Your own IP.** Locally it sends from your home IP. In the cloud it sends from one outbound IP (static when configured). LINE, Instagram and Messenger run only locally unless the server is started with `--local-networks`: they are likely to treat a sign-in from a data center as a stolen account.
 - **A policy gate on every send.** It holds back the patterns that get accounts banned, and logs every send (`audit_log`).
 - **A slower start.** Newly linked accounts get lower limits for their first 14 days.
 
@@ -94,12 +94,12 @@ Ask your agent to run `policy_status` to see each account's limits and how much 
 |---|---|---|
 | WhatsApp | QR, or a pairing code typed on the phone | same |
 | Google Messages | QR from the phone app | same |
-| LINE | QR from the phone app (or email, password and PIN) | same |
+| LINE | QR from the phone app (or email, password and PIN) | Only with `--local-networks` (see [REMOTE.md](docs/REMOTE.md)) |
 | Telegram | Phone number, code, then 2FA password if set | same, on a sign-in page |
 | LinkedIn | Email and password in a one-time form that opens in your regular browser when available | Email and password on the hosted form, then any verification step |
 | X | Browser window on x.com; without a browser, paste the `ct0` and `auth_token` cookies | Paste the `ct0` and `auth_token` cookies |
-| Messenger | Email and password, then optionally the secure storage PIN to restore encrypted history | same; "Verify with Google" runs in a server-side browser |
-| Instagram | Browser cookies | same |
+| Messenger | Email and password, then optionally the secure storage PIN to restore encrypted history | Only with `--local-networks` (see [REMOTE.md](docs/REMOTE.md)) |
+| Instagram | Browser cookies | Only with `--local-networks` (see [REMOTE.md](docs/REMOTE.md)) |
 
 LinkedIn links separately from your website session. Locally, `flow="existing"` opens your inbox for manual linking through the local form. Only `flow="cookies"` launches a separate browser profile.
 

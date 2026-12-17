@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -710,6 +711,12 @@ func (ls *loginSession) view() pageView {
 			fv := fieldFor(f)
 			if label := ls.net.FieldLabels[f.ID]; label != "" {
 				fv.Label = label
+			}
+			if hint := ls.net.FieldHints[f.ID]; hint != "" {
+				fv.Hint = hint
+			}
+			if slices.Contains(ls.net.NoteHiddenFor, f.ID) {
+				v.Note = ""
 			}
 			v.Fields = append(v.Fields, fv)
 			if f.Type == bridgev2.LoginInputFieldType2FACode {
