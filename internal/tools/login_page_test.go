@@ -642,3 +642,27 @@ func TestPageWording(t *testing.T) {
 		t.Error("the page doesn't name the account")
 	}
 }
+
+// Messenger's PIN step: what went wrong shows as an error, without the
+// instructions repeated after it; the field always says the PIN can be left
+// empty; and the "Was this you?" note is gone.
+func TestPINStep(t *testing.T) {
+	const instr = "Enter your Messenger secure storage PIN to restore encrypted chat history. Leave it empty to continue without restoring history."
+	const hint = "You can leave it empty to continue without it."
+	view := func(instructions string) pageView {
+		ls := &loginSession{ctx: t.Context(), net: &Net{ID: "messenger", Name: "Facebook Messenger", Prefs: loginprefs.Prefs{
+			PageNote: "Select Yes, it was me.", HiddenInstructions: []string{instr}, FieldHints: map[string]string{"pin": hint}, NoteHiddenFor: []string{"pin"}}},
+			step: &bridgev2.LoginStep{Type: bridgev2.LoginStepTypeUserInput, Instructions: l10n.Unlocalized(instructions), UserInputParams: &bridgev2.LoginUserInputParams{
+				Fields: []bridgev2.LoginInputDataField{{ID: "pin", Name: l10n.Unlocalized("Secure storage PIN"), Type: bridgev2.LoginInputFieldTypePassword, Optional: true}}}}}
+		return ls.view()
+	}
+	for instructions, wantErr := range map[string]string{
+		instr: "",
+		"Couldn't verify your PIN. Messenger reports 4 attempts remaining.\n\n" + instr: "Couldn't verify your PIN. Messenger reports 4 attempts remaining.",
+	} {
+		v := view(instructions)
+		if v.Error != wantErr || v.Message != "" || v.Note != "" || v.Fields[0].Hint != hint {
+			t.Errorf("%q: error %q, message %q, note %q, hint %q", instructions, v.Error, v.Message, v.Note, v.Fields[0].Hint)
+		}
+	}
+}

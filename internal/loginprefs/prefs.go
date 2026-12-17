@@ -36,6 +36,12 @@ type Prefs struct {
 	// FieldLabels relabel the network's input fields on the sign-in page, by
 	// field ID.
 	FieldLabels map[string]string
+	// FieldHints set the line under a field on the sign-in page, by field
+	// ID, whatever else the step says.
+	FieldHints map[string]string
+	// NoteHiddenFor leaves PageNote off steps that ask for one of these
+	// fields (by ID), e.g. those after the network has accepted the sign-in.
+	NoteHiddenFor []string
 	// PasswordFlow is the default flow otherwise (remote mode, no browser).
 	PasswordFlow string
 	// PasswordNote replaces the network's note when PasswordFlow is the default.

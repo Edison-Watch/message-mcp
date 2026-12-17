@@ -52,6 +52,8 @@ func main() {
 	dataDir := flag.String("data-dir", defaultDataDir(), "where account sessions, messages and logs are stored")
 	only := flag.String("networks", "", "comma-separated network IDs to enable (default: all)")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	localNets := flag.Bool("local-networks", false, "with --http, also run the networks that otherwise run only locally ("+localOnlyNames()+"); "+
+		"they may flag sign-ins from a server as suspicious")
 	httpAddr := flag.String("http", "", "serve MCP over HTTPS-fronted Streamable HTTP on this address (e.g. :8080) instead of stdio; see docs/REMOTE.md")
 	flag.Parse()
 	if *showVersion {
@@ -61,10 +63,48 @@ func main() {
 		}
 		return
 	}
-	if err := run(*dataDir, *only, *httpAddr); err != nil {
+	if err := run(*dataDir, *only, *httpAddr, *localNets); err != nil {
 		fmt.Fprintln(os.Stderr, "message-mcp:", err)
 		os.Exit(1)
 	}
+}
+
+// selectNetworks picks the networks to run: those named in only
+// (comma-separated IDs; all when empty), less the LocalOnly ones on a hosted
+// server unless localNets.
+func selectNetworks(all []networks.Def, only string, hosted, localNets bool, log zerolog.Logger) []networks.Def {
+	enabled := map[string]bool{}
+	for _, id := range strings.Split(only, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			enabled[id] = true
+		}
+	}
+	var out []networks.Def
+	for _, def := range all {
+		if len(enabled) != 0 && !enabled[def.ID] {
+			continue
+		}
+		if def.LocalOnly && hosted {
+			if !localNets {
+				log.Info().Str("network", def.ID).Msg(def.Name + " runs only locally; start with --local-networks to run it on this hosted server")
+				continue
+			}
+			log.Warn().Str("network", def.ID).Msg(def.Name + " runs on this hosted server (--local-networks), where its sign-ins may be flagged as suspicious")
+		}
+		out = append(out, def)
+	}
+	return out
+}
+
+// localOnlyNames lists the LocalOnly networks in this build, for --help.
+func localOnlyNames() string {
+	var names []string
+	for _, d := range networks.All() {
+		if d.LocalOnly {
+			names = append(names, d.Name)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // migrateLegacyDB renames the M0/M1 single-network database to whatsapp.db.
@@ -105,7 +145,7 @@ func migrateLegacyDB(dataDir string) {
 	}
 }
 
-func run(dataDir, only, httpAddr string) error {
+func run(dataDir, only, httpAddr string, localNets bool) error {
 	// Delete sign-in browser profiles (live session cookies) that a killed
 	// process left behind, before anything below can fail and return.
 	browserlogin.SweepStale()
@@ -142,18 +182,7 @@ func run(dataDir, only, httpAddr string) error {
 		log.Warn().Msg("No OS keychain available; the data key is stored in data.key in the data directory")
 	}
 
-	enabled := map[string]bool{}
-	for _, id := range strings.Split(only, ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			enabled[id] = true
-		}
-	}
-	opts := tenantOpts{box: box, gate: policy.DefaultConfig()}
-	for _, def := range networks.All() {
-		if len(enabled) == 0 || enabled[def.ID] {
-			opts.defs = append(opts.defs, def)
-		}
-	}
+	opts := tenantOpts{box: box, gate: policy.DefaultConfig(), defs: selectNetworks(networks.All(), only, httpAddr != "", localNets, log)}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

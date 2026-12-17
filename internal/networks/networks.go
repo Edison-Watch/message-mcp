@@ -33,6 +33,12 @@ type Def struct {
 	// Proxied sends the network's connections through MESSAGE_MCP_PROXY,
 	// when it is set, so the network sees them from the proxy's address.
 	Proxied bool
+	// LocalOnly networks run on a hosted (--http) server only with
+	// --local-networks. They are likely to treat sign-ins and sessions from a
+	// data center's address as a stolen account (Meta asked "Was this you?",
+	// then locked the account; a proxy did not get around that), so by
+	// default they run only on the user's own machine.
+	LocalOnly bool
 	// Server is the fake server name used in this network's IDs.
 	Server string
 	// Note is shown in tool descriptions, e.g. how login works.
@@ -53,19 +59,23 @@ var registry = []Def{
 	{ID: "gmessages", Name: "Google Messages", New: func() bridgev2.NetworkConnector { return &gmessages.GMConnector{} },
 		Note: "login by scanning a QR code in Google Messages > Device pairing"},
 	{ID: "instagram", Name: "Instagram", New: func() bridgev2.NetworkConnector { return &instagram.IGConnector{} },
-		Proxied: true,
-		Note:    "login with browser cookies from instagram.com"},
+		Proxied: true, LocalOnly: true,
+		Note: "login with browser cookies from instagram.com"},
 	{ID: "messenger", Name: "Facebook Messenger", New: func() bridgev2.NetworkConnector { return &meta.MetaConnector{} },
 		// Email and password on a sign-in page we host, as the Messenger app
 		// signs in (Beeper does the same). Flow "facebook" instead opens
 		// facebook.com itself in the server's browser (SiteDomains).
 		Prefs: loginprefs.Prefs{PasswordFlow: "messenger-lite", SiteDomains: facebookSites, PageNote: metaSignInNote,
-			AccountName: "Facebook", HiddenInstructions: []string{facebookCredentialsInstruction},
+			AccountName: "Facebook", HiddenInstructions: []string{facebookCredentialsInstruction, messengerPINInstruction},
 			// Facebook takes a phone number too.
-			FieldLabels: map[string]string{"username": "Phone number or email address"}},
+			FieldLabels: map[string]string{"username": "Phone number or email address"},
+			// The PIN step says what the PIN is for, and that it can be left
+			// empty, every time; a wrong PIN shows as an error above it.
+			FieldHints:    map[string]string{"pin": "Your Messenger secure storage PIN restores your encrypted chat history. You can leave it empty to continue without it."},
+			NoteHiddenFor: []string{"pin"}},
 		// Encrypted chats keep their history in Messenger's secure storage:
 		// sign-in asks for its PIN, and then loads that history.
-		PatchExample: messengerConfig, BackfillQueue: true, Proxied: true,
+		PatchExample: messengerConfig, BackfillQueue: true, Proxied: true, LocalOnly: true,
 		Note: "login with Facebook email and password on a sign-in page (default flow \"messenger-lite\"), then the Messenger secure storage PIN to restore encrypted chat history (or skip it); flow \"facebook\" opens facebook.com itself on the sign-in page instead"},
 	{ID: "linkedin", Name: "LinkedIn", New: func() bridgev2.NetworkConnector { return &linkedin.LinkedInConnector{} },
 		Note: "finish linking in the local form in your usual browser. Flow \"existing\" opens your regular inbox for manual linking. Only \"cookies\" opens a separate profile",
@@ -79,8 +89,8 @@ var registry = []Def{
 		Note:  "a browser window opens on x.com and the user signs in there as usual; without a browser (or in remote mode), the user pastes the ct0 and auth_token cookies from x.com into a one-use login form",
 		Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}},
 	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
-		PatchExample: lineQRLogin,
-		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
+		PatchExample: lineQRLogin, LocalOnly: true,
+		Note: "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }
 
 // All returns the networks available in this build, in display order.
@@ -143,6 +153,10 @@ var facebookSites = []string{"facebook.com", "messenger.com", "fbcdn.net", "face
 // metaSignInNote prepares the user for the alert Meta sends about a new
 // sign-in. A user who answers "This wasn't me" gets the account locked.
 const metaSignInNote = "The sign-in will appear to come from an iOS device. Select \"Yes, it was me\" if Facebook asks."
+
+// messengerPINInstruction is what Messenger's PIN step says each time, after
+// what went wrong if anything did; the PIN field's hint says it instead.
+const messengerPINInstruction = "Enter your Messenger secure storage PIN to restore encrypted chat history. Leave it empty to continue without restoring history."
 
 // facebookCredentialsInstruction is what Messenger's sign-in says on its
 // email and password step; the page's heading already says it.
