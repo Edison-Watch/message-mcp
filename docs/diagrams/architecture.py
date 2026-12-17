@@ -116,4 +116,46 @@ B.append(arrow(cx0 + 418, mid, AX2 - 14, mid, CY, 2.5, both=True) + apps_col(AX2
 B.append(under(cx0 + 40, cx0 + cw - 30, cy0 + ch + 22, "message-mcp runs in the cloud", logo=True))
 SIZES["cloud"] = page_html("cloud", W2, H2, "".join(B), "")
 
+# ---------- 3. examples: real requests, start to finish ----------
+def bubble(x, y, w, h, t):
+    """The user's request, as a chat bubble."""
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="22" fill="#2a2a28" stroke="#3a3a37"/>'
+            + T(x + 26, y + h / 2 + 9, t, 25, WH, weight=500))
+
+
+def tool(x, y, t, w=236):
+    """A message-mcp tool call chip."""
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="40" rx="8" fill="{BK}" stroke="{CY}" stroke-width="1.5"/>'
+            + T(x + w / 2, y + 27, t, 19, CY, "middle", 700, True))
+
+
+EX = [  # (request, tools, apps, outcome lines, ok)
+    ("What did I miss today?", ["chats_list", "messages_read"], ["whatsapp", "telegram", "linkedin"],
+     ["3 chats need a reply", "Sam, Priya, Team standup"], True),
+    ("Tell Priya Thursday 3pm works", ["messages_reply"], ["linkedin"],
+     ["Replied in her chat", "policy check passed"], True),
+    ("Send the launch post to all 40 contacts", ["messages_send"], ["whatsapp"],
+     ["Blocked: broadcast limit", "nothing sent, logged"], False),
+]
+W3, RH, TOP = 1580, 190, 130
+B = [title("What it looks like", "EXAMPLES")]
+for i, (req, tools, apps, out, ok) in enumerate(EX):
+    y = TOP + i * RH; mid = y + 60
+    col = GN if ok else RD
+    B.append(T(52, mid + 8, f"0{i+1}", 20, GR, weight=700, mono=True))
+    B.append(bubble(96, mid - 38, 520, 76, req))
+    B.append(arrow(628, mid, 676, mid, CY, 2.5))
+    B.append(mm_logo(688, mid - 32, 64))
+    ty = mid - (len(tools) * 40 + (len(tools) - 1) * 8) / 2
+    for j, t in enumerate(tools):
+        B.append(tool(772, ty + j * 48, t))
+    B.append(arrow(1020, mid, 1066, mid, col, 2.5))
+    for j, n in enumerate(apps):
+        B.append(logo(n, 1078 + j * 50, mid - 21, 42, dim=not ok))
+    B.append(T(1248, mid - 4, ("✓ " if ok else "✕ ") + out[0], 21, col, weight=700))
+    B.append(T(1272, mid + 24, out[1], 15, GR, mono=True))
+    if i < len(EX) - 1:
+        B.append(f'<line x1="52" y1="{y + RH - 30}" x2="{W3 - 52}" y2="{y + RH - 30}" stroke="{GR}" stroke-opacity=".2"/>')
+SIZES["examples"] = page("examples", W3, TOP + len(EX) * RH, "".join(B))
+
 open(os.path.join(HERE, "overview.sizes"), "w").write("".join(f"{k} {w} {h}\n" for k, (w, h) in SIZES.items()))

@@ -1,6 +1,6 @@
 # Diagram generator
 
-`architecture.py` writes the README overview images (`architecture`, `local`, `cloud`)
+`architecture.py` writes the README overview images (`architecture`, `local`, `cloud`, `examples`)
 as HTML; `render.js` screenshots each to `docs/<name>.png` with Playwright at 2x. Shared drawing
 helpers are in `panel_kit.py`; `macbook.py` ports the frame from eito.me/ui/macbook-mock; messaging app logos are in `icons/brands/` (Simple Icons, CC0); the message-mcp logo is `sealgate/message-mcp.svg` (`mm_logo` in `panel_kit.py`), the same file the SealGate catalog uses.
 

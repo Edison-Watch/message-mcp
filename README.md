@@ -20,6 +20,12 @@ Then help me link my first messaging account.
 
 The agent picks for you: local when it runs on your computer, cloud when it runs anywhere else.
 
+## Examples
+
+![Three requests: a catch-up across apps, a reply on LinkedIn, and a broadcast the policy gate blocks](docs/examples.png)
+
+Ask in plain words. The agent picks the tools and the app; every send goes through the policy gate first.
+
 ## Local or cloud
 
 <table>
