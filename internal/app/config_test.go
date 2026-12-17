@@ -50,11 +50,12 @@ func TestProxyForMetaOnly(t *testing.T) {
 		_, canProxy := conn.(bridgev2.ProxyingNetwork)
 		switch def.ID {
 		case "messenger", "instagram":
-			if cfg.Proxy.URL != proxy || !canProxy {
-				t.Errorf("%s: proxy %q, connector supports one: %v", def.ID, cfg.Proxy.URL, canProxy)
+			// The bridge, which the connectors ask, reads cfg.Bridge.Proxy.
+			if cfg.Bridge.Proxy.URL != proxy || !canProxy {
+				t.Errorf("%s: proxy %q, connector supports one: %v", def.ID, cfg.Bridge.Proxy.URL, canProxy)
 			}
 		default:
-			if cfg.Proxy.IsConfigured() {
+			if cfg.Proxy.IsConfigured() || cfg.Bridge.Proxy.IsConfigured() {
 				t.Errorf("%s: proxy set", def.ID)
 			}
 		}
@@ -67,7 +68,7 @@ func TestProxyForMetaOnly(t *testing.T) {
 		cfg, err := LoadConfig(def, def.New())
 		if err != nil {
 			t.Errorf("%s without a proxy: %v", def.ID, err)
-		} else if cfg.Proxy.IsConfigured() {
+		} else if cfg.Bridge.Proxy.IsConfigured() {
 			t.Errorf("%s without a proxy: proxy set %+v", def.ID, cfg.Proxy)
 		}
 	}

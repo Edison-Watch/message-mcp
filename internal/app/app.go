@@ -70,6 +70,8 @@ func LoadConfig(def networks.Def, net bridgev2.NetworkConnector) (*bridgeconfig.
 		// where the user is.
 		cfg.Proxy.URL = os.Getenv(tools.ProxyEnv)
 	}
+	// The bridge reads its own copy (mxmain copies it the same way).
+	cfg.Bridge.Proxy = cfg.Proxy
 	all := &bridgeconfig.Permissions{SendEvents: true, Commands: true, Login: true, Admin: true}
 	cfg.Bridge.Permissions = bridgeconfig.PermissionConfig{"*": all}
 	cfg.Bridge.BridgeNotices = false

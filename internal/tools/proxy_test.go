@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"github.com/Edison-Watch/message-mcp/internal/loginprefs"
@@ -177,4 +179,43 @@ func TestCloudBrowserWrongProxyPassword(t *testing.T) {
 	if n := asked.Load(); n == 0 || n > 30 {
 		t.Fatalf("the proxy was asked %d times; want each request answered once, not a loop", n)
 	}
+}
+
+// When the server's browser can't start, the page says so, and the server
+// log has the cause.
+func TestBrowserStartFailureLogged(t *testing.T) {
+	if !cloudBrowserAvailable() {
+		t.Skip("no Chrome on this machine")
+	}
+	// A proxy setting Chrome can't use stops the browser before it starts.
+	t.Setenv(ProxyEnv, "socks5://u:p@proxy.example:1080")
+	var logged syncBuffer
+	ls := &loginSession{ctx: t.Context(), step: googleStep(), proc: cookieTestLogin{},
+		net: &Net{ID: "messenger", Name: "Facebook Messenger", Bridge: &bridgev2.Bridge{Log: zerolog.New(&logged)}}}
+	link := rawStatus(t, ls)["login_url"].(string)
+	linkURL, _ := url.Parse(link)
+	postForm(t, link, "http://"+linkURL.Host, url.Values{"action": {"browser"}}, http.StatusOK)
+	if page := getPage(t, link); !strings.Contains(page, "Could not start the browser on the server. Try again in a moment.") {
+		t.Fatalf("expected the error on the page:\n%s", page)
+	}
+	if got := logged.String(); !strings.Contains(got, "Could not start the browser on the server") || !strings.Contains(got, "SOCKS proxy with a password") {
+		t.Fatalf("expected the cause in the log, got %q", got)
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

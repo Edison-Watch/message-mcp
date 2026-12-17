@@ -94,6 +94,9 @@ func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*b
 	}
 	ls.step, ls.err, ls.nonce = next, err, rand.Text()
 	ls.mu.Unlock()
+	if err != nil {
+		ls.logError("The sign-in failed", err)
+	}
 	if err == nil && next != nil && next.Type == bridgev2.LoginStepTypeDisplayAndWait {
 		waitCtx, stopWait := context.WithCancelCause(ls.ctx)
 		done := make(chan struct{})
@@ -164,6 +167,7 @@ func (ls *loginSession) tryAnotherWay(step *bridgev2.LoginStep) error {
 		defer cancel()
 		next, err := canceler.CancelStep(ctx)
 		if err != nil {
+			ls.logError("Could not go back to the sign-in methods", err)
 			ls.mu.Lock()
 			ls.notice = ls.net.Name + " doesn't offer another way at this point."
 			ls.mu.Unlock()

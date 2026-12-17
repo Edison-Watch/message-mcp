@@ -359,6 +359,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 					return
 				}
 				if err != nil {
+					ls.logError("Could not start the browser on the server", err)
 					ls.notice = "Could not start the browser on the server. Try again in a moment."
 				}
 				ls.mu.Unlock()
@@ -379,6 +380,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 				ls.verifying = false
 				ls.mu.Unlock()
 				if err != nil && !errors.Is(err, errStepChanged) {
+					ls.logError("The sign-in was canceled", err)
 					page.closeSoon()
 					render(w, http.StatusBadRequest, pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."})
 					return
@@ -426,6 +428,7 @@ func (ls *loginSession) openPage() (*loginPage, error) {
 			ls.mu.Unlock()
 			if err != nil {
 				if !v.Failed { // the login was canceled or moved on under us
+					ls.logError("The sign-in was canceled", err)
 					v = pageView{Network: ls.net.Name, Failed: true, Error: "This sign-in was canceled."}
 				}
 				page.closeSoon()
@@ -469,6 +472,7 @@ func (ls *loginSession) runSubmit(step *bridgev2.LoginStep, submit func(context.
 			link, err := resolveOAuthReturn(verifyCtx, landed)
 			if err != nil {
 				// Not the network's verdict: stay on this step so the user can retry.
+				ls.logError("Could not follow the return from the sign-in provider", err)
 				ls.mu.Lock()
 				ls.notice = err.Error()
 				ls.mu.Unlock()
