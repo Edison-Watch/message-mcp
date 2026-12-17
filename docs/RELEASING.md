@@ -23,8 +23,8 @@ suite (fake-network end-to-end tests included) and the same linux/amd64 build.
 - **npm**: create the `edison-watch` org on npmjs.com (the unscoped name `message-mcp` is taken by
   another project), create an automation token, and add it as the `NPM_TOKEN` repository secret.
   Without it, releases skip the npm step with a warning.
-- **Branch protection**: if `main` requires reviews, allow `github-actions[bot]` to push, or the
-  formula commit fails (the release itself still succeeds).
+- **Branch protection** (only once the Homebrew step is re-enabled): if `main` requires reviews,
+  allow `github-actions[bot]` to push, or the formula commit fails (the release itself still succeeds).
 
 ## Not in the pipeline yet
 
