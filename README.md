@@ -8,17 +8,23 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 
 ## Local or cloud
 
-![Local or cloud](docs/modes.png)
+<table>
+<tr><th width="50%">Local</th><th width="50%">Cloud</th></tr>
+<tr>
+<td valign="top"><img src="docs/local.png" alt="Local: message-mcp runs on your computer and talks to your apps directly"></td>
+<td valign="top"><img src="docs/cloud.png" alt="Cloud: your agent, anywhere, reaches message-mcp in the cloud through SealGate"></td>
+</tr>
+<tr>
+<td valign="top">Runs on your computer<br>Just you, from your home IP<br>Runs while your MCP client is open</td>
+<td valign="top">Runs on a hosted server, or <a href="docs/REMOTE.md">host your own</a><br>Many users, each kept apart, one static IP<br>Always on</td>
+</tr>
+<tr>
+<td valign="top">Add to your MCP client (stdio):<br><code>npx -y @edison-watch/message-mcp</code><br>or <code>brew install message-mcp</code></td>
+<td valign="top">Add to your MCP client, through <a href="https://sealgate.ai">SealGate</a>:<br><code>https://message-mcp-production.up.railway.app/mcp</code></td>
+</tr>
+</table>
 
-## Connect
-
-| | Local | Cloud |
-|---|---|---|
-| Runs on | Your computer | A hosted server, or [host your own](docs/REMOTE.md) |
-| Users | Just you | Many, each kept apart |
-| Add to your MCP client | `npx -y @edison-watch/message-mcp` (stdio) | `https://message-mcp-production.up.railway.app/mcp`, through [SealGate](https://sealgate.ai) |
-| Or install | `brew install message-mcp` | |
-| Lite build (18 MB vs 29 MB, no Telegram or LINE) | `MESSAGE_MCP_VARIANT=lite`, or `brew install message-mcp-lite` | When hosting your own: `VARIANT=lite` Docker build arg |
+Lite build (18 MB instead of 29 MB, without Telegram and LINE): `MESSAGE_MCP_VARIANT=lite` with npx, `brew install message-mcp-lite`, or the `VARIANT=lite` Docker build arg when hosting your own.
 
 Homebrew needs `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp` first. npx and Homebrew download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md).
 

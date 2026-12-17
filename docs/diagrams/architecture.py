@@ -1,6 +1,6 @@
-"""Generates the two README overview images as HTML:
+"""Generates the README overview images as HTML:
   architecture  agent -> message-mcp -> every messaging app
-  modes         local vs cloud
+  local, cloud  the two columns of the local vs cloud table
 Render each with render.js (sizes in overview.sizes)."""
 from panel_kit import *
 
@@ -75,41 +75,41 @@ def apps(x, cy, s=44, gap=10):
     return out
 
 
-LW = 400; LH = LW * DEVICE_H / DEVICE_W
-rows = [("LOCAL", "JUST YOU · RUNS WHILE YOUR CLIENT IS OPEN · YOUR HOME IP", 130,
-         "Tell Sam on WhatsApp I'm 10 min late", "message-mcp · messages_send ✓", "Sent to Sam on WhatsApp."),
-        ("CLOUD", "MANY USERS, EACH KEPT APART · ALWAYS ON · ONE STATIC IP", 540,
-         "Reply to Maya on LinkedIn: Thursday works", "message-mcp · messages_reply ✓", "Replied to Maya on LinkedIn.")]
-B = [title("Local or cloud", "SAME MESSAGE-MCP, TWO PLACES TO RUN IT")]
-H_ = ""
-AX = 1300  # apps column
-for tag, sub, y0, u, tool, rep in rows:
-    tw = len(tag) * 8.5 + 20
-    B.append(f'<rect x="60" y="{y0}" width="{tw:.0f}" height="24" fill="{CY}"/>' + T(70, y0 + 18, tag, 13, BK, weight=700, mono=True)
-             + T(80 + tw, y0 + 18, sub, 12, GR, weight=600, mono=True))
-    top = y0 + 44
-    mid = top + LH / 2
-    if tag == "LOCAL":
-        H_ += macbook(60, top, LW, claude_screen(u, tool, rep), uid=tag.lower(), chassis="silver")
-    else:  # the agent can live anywhere: just the robot
-        B.append(node(60 + LW / 2, mid - 70, "bot", "Agent", "runs anywhere", 96))
-    B.append(apps(AX, mid) + T(AX + 103, mid + 72, "your apps", 15, WH, "middle", 700))
-    if tag == "LOCAL":
-        B.append(arrow(LW + 84, mid, AX - 24, mid, CY, 2.5, both=True) + chip((LW + 60 + AX) / 2, mid - 18, "direct", CY))
-        B.append(f'<path d="M80 {top+LH+26}V{top+LH+36}H{LW+40}V{top+LH+26}" fill="none" stroke="{CY}" stroke-width="2"/>'
-                 + T(60 + LW / 2, top + LH + 60, "message-mcp runs on your computer", 14, CY, "middle", 700, True))
-    else:
-        cx0, cw, ch = 560, 640, 300
-        cy0 = mid - ch * .55
-        B.append(arrow(LW - 40, mid, cx0 + 50, mid, CY, 2.5, both=True, dash='stroke-dasharray="8 6"') + chip((LW - 40 + cx0 + 50) / 2, mid - 18, "HTTPS", CY))
-        B.append(cloud(cx0, cy0, cw, ch))
-        iy = mid - 20
-        B.append(I("shield", cx0 + 150, iy - 28, 56, CY) + T(cx0 + 178, iy + 56, "SealGate", 16, WH, "middle", 700)
-                 + T(cx0 + 178, iy + 76, "or OAuth", 12, GR, "middle", mono=True))
-        B.append(arrow(cx0 + 222, iy, cx0 + 334, iy, CY, 2.5, both=True))
-        B.append(I("server", cx0 + 362, iy - 28, 56, CY) + T(cx0 + 390, iy + 56, "message-mcp", 16, WH, "middle", 700)
-                 + T(cx0 + 390, iy + 76, "one folder per user", 12, GR, "middle", mono=True))
-        B.append(arrow(cx0 + 612, mid, AX - 24, mid, CY, 2.5, both=True))
-SIZES["modes"] = page_html("modes", 1580, 930, "".join(B), H_)
+def apps_col(x, cy, s=40, gap=10):
+    """The 8 app logos in 2 columns x 4 rows, vertically centred on cy."""
+    top = cy - (4 * s + 3 * gap) / 2
+    return "".join(logo(n, x + (i % 2) * (s + gap), top + (i // 2) * (s + gap), s) for i, n in enumerate(CORE))
+
+
+def under(x1, x2, y, t):
+    """Bracket under a part of the picture, with a short caption."""
+    return (f'<path d="M{x1} {y}V{y+10}H{x2}V{y}" fill="none" stroke="{CY}" stroke-width="2"/>'
+            + T((x1 + x2) / 2, y + 36, t, 14, CY, "middle", 700, True))
+
+
+W2, H2, AX2 = 800, 400, 690
+
+# local: the MacBook runs message-mcp, then straight to the apps
+LW = 440; LH = LW * DEVICE_H / DEVICE_W; top = 30; mid = top + LH / 2
+B = [arrow(LW + 46, mid, AX2 - 14, mid, CY, 2.5, both=True) + chip((LW + 46 + AX2) / 2, mid - 18, "direct", CY),
+     apps_col(AX2, mid), under(50, LW + 10, top + LH + 22, "message-mcp runs on your computer")]
+H_ = macbook(30, top, LW, claude_screen("Tell Sam on WhatsApp I'm 10 min late", "message-mcp · messages_send ✓", "Sent to Sam on WhatsApp."), uid="local", chassis="silver")
+SIZES["local"] = page_html("local", W2, H2, "".join(B), H_)
+
+# cloud: the agent can live anywhere; message-mcp and SealGate sit in the cloud
+cx0, cw, ch = 205, 420, 260
+mid = 175; cy0 = mid - ch * .55
+B = [node(70, mid - 52, "bot", "Agent", "anywhere", 72),
+     arrow(116, mid, cx0 + 36, mid, CY, 2.5, both=True, dash='stroke-dasharray="7 5"') + chip(162, mid - 18, "HTTPS", CY),
+     cloud(cx0, cy0, cw, ch)]
+iy = mid - 6
+B.append(I("shield", cx0 + 96, iy - 26, 48, CY) + T(cx0 + 120, iy + 46, "SealGate", 15, WH, "middle", 700)
+         + T(cx0 + 120, iy + 64, "or OAuth", 11, GR, "middle", mono=True))
+B.append(arrow(cx0 + 158, iy - 2, cx0 + 232, iy - 2, CY, 2.5, both=True))
+B.append(I("server", cx0 + 256, iy - 26, 48, CY) + T(cx0 + 280, iy + 46, "message-mcp", 15, WH, "middle", 700)
+         + T(cx0 + 280, iy + 64, "one folder per user", 11, GR, "middle", mono=True))
+B.append(arrow(cx0 + 418, mid, AX2 - 14, mid, CY, 2.5, both=True) + apps_col(AX2, mid))
+B.append(under(cx0 + 40, cx0 + cw - 30, cy0 + ch + 22, "message-mcp runs in the cloud"))
+SIZES["cloud"] = page_html("cloud", W2, H2, "".join(B), "")
 
 open(os.path.join(HERE, "overview.sizes"), "w").write("".join(f"{k} {w} {h}\n" for k, (w, h) in SIZES.items()))
