@@ -29,7 +29,7 @@ def iphone(left, top, width, screen, titanium="natural", dim=False):
               'background:#000;display:flex;align-items:center;justify-content:flex-end;padding-right:12px;box-sizing:border-box">'
               '<div style="width:11px;height:11px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#2b3a4a 0%,#0a0f16 55%,#000 100%)"></div></div>')
     glare = f'<div style="position:absolute;inset:0;border-radius:{SCREEN_RADIUS}px;background:linear-gradient(125deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,0) 22%);pointer-events:none"></div>'
-    veil = f'<div style="position:absolute;inset:0;border-radius:{SCREEN_RADIUS}px;background:rgba(0,0,0,.55)"></div>' if dim else ""
+    veil = f'<div style="position:absolute;inset:0;border-radius:{SCREEN_RADIUS}px;background:rgba(0,0,0,.35)"></div>' if dim else ""
     return f'''
 <div style="position:absolute;left:{left}px;top:{top}px;width:{DEVICE_W*s:.1f}px;height:{DEVICE_H*s:.1f}px">
  <div style="position:relative;width:{DEVICE_W}px;height:{DEVICE_H}px;transform:scale({s:.4f});transform-origin:top left">

@@ -154,7 +154,7 @@ EX = [
              ("in", None, "Great to meet you last week! Does Thursday 3pm work for a call?", "9:30"),
              ("out", None, "Thursday 3pm works. Talk then!", "9:41")])),
     dict(req="Send the launch post to all 40 contacts", tools=["messages_send"], app="whatsapp", ok=False,
-         out=("Blocked: broadcast limit", "0 of 40 sent, logged"),
+         out=("Your account stays safe", "40 identical WhatsApp sends look like spam"),
          screen=chat_screen("whatsapp", "Alex Kim", "last seen today at 9:02", "AK", "#7c8ea0", [
              ("date", None, "Yesterday", None),
              ("in", None, "Are you coming to the launch?", "18:03"),
@@ -168,7 +168,7 @@ H3 = int(Y_PHONE + PHH + 100)
 B, HTML = [title("What it looks like", "EXAMPLES")], []
 for i, e in enumerate(EX):
     cx = CW * i + CW / 2
-    col = GN if e["ok"] else RD
+    col = GN if e["ok"] else CY
     B.append(T(cx - 245, Y_REQ - 10, f"0{i+1}", 16, GR, weight=700, mono=True))
     B.append(bubble(cx, Y_REQ, 470, 64, e["req"]))
     chips = [tool(0, 0, t) for t in e["tools"]]
@@ -180,14 +180,18 @@ for i, e in enumerate(EX):
         c, w = tool(x, Y_TOOL + 2, t); B.append(c); x += w + 8
     x += 4
     B.append(arrow(x, Y_TOOL + 20, x + 34, Y_TOOL + 20, col, 2.5)); x += 44
-    B.append(logo(e["app"], x, Y_TOOL + 1, 38, dim=not e["ok"]))
+    B.append(logo(e["app"], x, Y_TOOL + 1, 38) if e["ok"] else I("shield", x, Y_TOOL + 1, 38, CY))
     B.append(arrow(cx, Y_TOOL + 46, cx, Y_PHONE - 8, col, 2, dash='' if e["ok"] else 'stroke-dasharray="6 5"'))
     HTML.append(iphone(cx - PWID / 2, Y_PHONE, PWID, e["screen"], dim=not e["ok"]))
     if not e["ok"]:
-        HTML.append(f'<div style="position:absolute;left:{cx-110:.0f}px;top:{Y_PHONE+PHH/2-34:.0f}px;width:220px;padding:12px 0;'
-                    f'border:2px solid {RD};border-radius:10px;background:#140507;color:{RD};text-align:center;'
-                    f'font:800 20px Inter,Arial,sans-serif;letter-spacing:.5px">✕ NOT SENT</div>')
-    B.append(T(cx, Y_PHONE + PHH + 44, ("✓ " if e["ok"] else "✕ ") + e["out"][0], 22, col, "middle", 700))
+        shield = ('<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+                  '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>') % CY
+        HTML.append(f'<div style="position:absolute;left:{cx-130:.0f}px;top:{Y_PHONE+PHH/2-150:.0f}px;width:260px;padding:14px 0 12px;'
+                    f'border:2px solid {CY};border-radius:12px;background:#031312;color:{CY};text-align:center;font-family:Inter,Arial,sans-serif">'
+                    f'{shield}<div style="font-weight:800;font-size:20px;letter-spacing:.4px;margin-top:4px">BAN RISK AVOIDED</div>'
+                    f'<div style="font-size:14px;color:{GR};margin-top:4px">held by the policy gate</div></div>')
+    mark = I("shield", cx - 150, Y_PHONE + PHH + 24, 26, col) if not e["ok"] else ""
+    B.append(mark + T(cx + (14 if not e["ok"] else 0), Y_PHONE + PHH + 44, ("✓ " if e["ok"] else "") + e["out"][0], 22, col, "middle", 700))
     B.append(T(cx, Y_PHONE + PHH + 72, e["out"][1], 15, GR, "middle", mono=True))
 SIZES["examples"] = page_html("examples", W3, H3, "".join(B), "".join(HTML))
 
