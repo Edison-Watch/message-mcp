@@ -91,7 +91,10 @@ for tag, sub, y0, u, tool, rep in rows:
              + T(80 + tw, y0 + 18, sub, 12, GR, weight=600, mono=True))
     top = y0 + 44
     mid = top + LH / 2
-    H_ += macbook(60, top, LW, claude_screen(u, tool, rep), uid=tag.lower(), chassis="silver")
+    if tag == "LOCAL":
+        H_ += macbook(60, top, LW, claude_screen(u, tool, rep), uid=tag.lower(), chassis="silver")
+    else:  # the agent can live anywhere: just the robot
+        B.append(node(60 + LW / 2, mid - 70, "bot", "Agent", "runs anywhere", 96))
     B.append(apps(AX, mid) + T(AX + 103, mid + 72, "your apps", 15, WH, "middle", 700))
     if tag == "LOCAL":
         B.append(arrow(LW + 84, mid, AX - 24, mid, CY, 2.5, both=True) + chip((LW + 60 + AX) / 2, mid - 18, "direct", CY))
@@ -100,7 +103,7 @@ for tag, sub, y0, u, tool, rep in rows:
     else:
         cx0, cw, ch = 560, 640, 300
         cy0 = mid - ch * .55
-        B.append(arrow(LW + 84, mid, cx0 + 50, mid, CY, 2.5, both=True, dash='stroke-dasharray="8 6"') + chip(LW + 116 + 0 * 1, mid - 18, "HTTPS", CY))
+        B.append(arrow(LW - 40, mid, cx0 + 50, mid, CY, 2.5, both=True, dash='stroke-dasharray="8 6"') + chip((LW - 40 + cx0 + 50) / 2, mid - 18, "HTTPS", CY))
         B.append(cloud(cx0, cy0, cw, ch))
         iy = mid - 20
         B.append(I("shield", cx0 + 150, iy - 28, 56, CY) + T(cx0 + 178, iy + 56, "SealGate", 16, WH, "middle", 700)
