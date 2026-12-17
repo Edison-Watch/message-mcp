@@ -11,10 +11,7 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="docs/architecture-light.png">
-  <img src="docs/architecture-prototype.png" alt="The hosted and on-device WhatsApp prototype: agent, mcp-gateway policy, Synapse and Postgres, static-IP hosted bridges, an outbound wsproxy tunnel, and a bridge on your Mac">
-</picture>
+![The hosted and on-device WhatsApp prototype: agent, mcp-gateway policy, Synapse and Postgres, static-IP hosted bridges, an outbound wsproxy tunnel, and a bridge on your Mac](docs/architecture-prototype.png)
 
 The first prototype, with WhatsApp as the example. The policy gate, static-IP hosting and running on your own computer still work this way. Synapse, Postgres, the separate bridges and the wsproxy tunnel are gone: message-mcp is now one binary with the bridges built in and encrypted SQLite storage.
 

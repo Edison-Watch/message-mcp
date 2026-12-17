@@ -8,7 +8,7 @@ helpers are in `panel_kit.py`; `macbook.py` and `iphone.py` port the frames from
 cd docs/diagrams && python3 architecture.py && while read -r n w h; do node render.js "$n" "$w" "$h" || exit $?; done < overview.sizes
 ```
 
-`architecture_prototype.py` writes the original hosted + on-device prototype diagram (`docs/architecture-prototype.png`), shown collapsed in the README. `docs/architecture-light.png` is its light-theme version and has no generator.
+`architecture_prototype.py` writes the original hosted + on-device prototype diagram (`docs/architecture-prototype.png`), shown collapsed in the README.
 
 ```bash
 cd docs/diagrams && python3 architecture_prototype.py && node render.js architecture-prototype 1700 1060
