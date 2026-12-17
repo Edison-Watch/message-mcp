@@ -1,6 +1,6 @@
 name: release
 
-# Push a tag like v0.3.0 to publish: binaries for 5 platforms, checksums,
+# Push a tag like v0.3.0 to publish: the linux/amd64 binaries, checksums,
 # a GitHub release, an updated Homebrew formula, and the npm launcher.
 on:
   push:
