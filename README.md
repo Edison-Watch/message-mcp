@@ -6,6 +6,17 @@ Link WhatsApp, Telegram, Google Messages, Instagram, Messenger, LinkedIn, X or L
 
 ![One server, every messaging app](docs/architecture.png)
 
+<details>
+<summary>Architecture in depth: hosted + on-device (WhatsApp prototype)</summary>
+
+<br>
+
+![The hosted and on-device WhatsApp prototype: agent, mcp-gateway policy, Synapse and Postgres, static-IP hosted bridges, an outbound wsproxy tunnel, and a bridge on your Mac](docs/architecture-prototype.png)
+
+The first prototype, with WhatsApp as the example. The policy gate, static-IP hosting and running on your own computer still work this way. Synapse, Postgres, the separate bridges and the wsproxy tunnel are gone: message-mcp is now one binary with the bridges built in, and message content and media are encrypted at rest.
+
+</details>
+
 ## Quickstart
 
 Paste this to your agent:
@@ -24,7 +35,7 @@ The agent picks for you: local when it runs on your computer, cloud when it runs
 
 ![Three requests and the chats they reach: a catch-up on a Telegram group, a reply on LinkedIn, and a WhatsApp broadcast the policy gate holds back to lower the risk of a ban](docs/examples.png)
 
-Ask in plain words. The agent picks the tools and the app, and the policy gate holds back the sends most likely to get an account banned, like the same text to many chats, too many messages an hour, or messaging strangers.
+Ask in plain words. The agent picks the tools and the app, and the [policy gate](#policy-gate) holds back the sends most likely to get an account banned, like the same text to many chats, too many messages an hour, or messaging strangers.
 
 ## Local or cloud
 
@@ -50,12 +61,19 @@ Homebrew needs `brew tap edison-watch/message-mcp https://github.com/Edison-Watc
 
 Then ask your agent to link an account. It walks you through the QR code, phone code or sign-in page.
 
-## Policy gate
+## Reducing ban risk
+
+No unofficial client is ban-proof. Messaging apps ban accounts for how they behave, so message-mcp keeps your agent behaving like you:
+
+- **Your own IP.** Locally it sends from your home IP. In the cloud it sends from one outbound IP (static when configured). Instagram and Messenger can instead go through a proxy you set in `MESSAGE_MCP_PROXY`; use one with a fixed IP, not a rotating one.
+- **A policy gate on every send.** It holds back the patterns that get accounts banned, and logs every send (`audit_log`).
+- **A slower start.** Newly linked accounts get lower limits for their first 14 days.
+
+![Ban risk by behavior, and our defaults](docs/ban-risk.png)
+
+### Policy gate
 
 ![Policy gate: allowed and blocked sends](docs/policy.png)
-
-<details>
-<summary>Default limits</summary>
 
 | Rule | Default |
 |---|---|
@@ -65,7 +83,9 @@ Then ask your agent to link an account. It walks you through the QR code, phone 
 | New accounts | 10 per hour, 50 per day for the first 14 days |
 | No broadcast | Same or near-identical text (case, spacing, punctuation and digits ignored) to more than 3 chats within 10 minutes |
 
-</details>
+Ask your agent to run `policy_status` to see each account's limits and how much is left.
+
+## Reference
 
 <details>
 <summary>How each network signs in</summary>
@@ -99,13 +119,6 @@ In the cloud, passwords, codes and cookies go into a one-time sign-in page, neve
 | Messages | `messages_read`, `messages_search`, `messages_send`, `messages_reply`, `messages_react` |
 | Media | `media_download`, `media_send` |
 | Safety | `policy_status`, `audit_log` |
-
-</details>
-
-<details>
-<summary>Ban risk</summary>
-
-![Ban risk by behavior, and our defaults](docs/ban-risk.png)
 
 </details>
 
