@@ -123,7 +123,7 @@ Each client opens your provider's login page once, then calls the tools with the
 
 ## Remote differences
 
-- LINE, Instagram and Messenger run here only if the server is started with `--local-networks`. They are likely to treat a sign-in from a data center as a stolen account (Meta asked "Was this you?", then locked the account; a proxy did not get around it), so by default they run only when message-mcp runs locally. With the flag, `MESSAGE_MCP_PROXY` sends Instagram's and Messenger's connections through a proxy (`http://user:pass@host:8080`, or `socks5://host:1080` without a password).
+- Instagram and Messenger run here only if the server is started with `--local-networks`. They are likely to treat a sign-in from a data center as a stolen account (Meta asked "Was this you?", then locked the account; a proxy did not get around it), so by default they run only when message-mcp runs locally. With the flag, `MESSAGE_MCP_PROXY` sends Instagram's and Messenger's connections through a proxy (`http://user:pass@host:8080`, or `socks5://host:1080` without a password).
 - `media_download` returns the file (images inline, others as an embedded resource), not a path.
 - `media_send` takes `file_base64` + `file_name`; server paths are refused.
 - Password, code and cookie logins open a sign-in page at `<PUBLIC_URL>/login/...`: one link per login, valid 15 minutes, which walks the user through every step (password, 2FA, ...). Each submission is bound to the step it was shown for.
