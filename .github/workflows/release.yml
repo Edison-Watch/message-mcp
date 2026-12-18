@@ -1,7 +1,8 @@
 name: release
 
 # Push a tag like v0.3.0 to publish: binaries for 5 platforms, checksums,
-# a GitHub release, an updated Homebrew formula, and the npm launcher.
+# a GitHub release (with the npm launcher attached as message-mcp-npm.tgz),
+# an updated Homebrew formula, and the npm launcher on npm.
 on:
   push:
     tags: ["v*"]
@@ -41,6 +42,20 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum message-mcp-* > checksums.txt && cat checksums.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      # The launcher, versioned to this release, for
+      # `npx -y https://github.com/Edison-Watch/message-mcp/releases/download/vX.Y.Z/message-mcp-npm.tgz`
+      # (no npm account needed). Packed from a copy, so the npm publish below
+      # still starts from the repo's package.json.
+      - name: npm launcher tarball
+        run: |
+          tmp=$(mktemp -d)
+          cp -R npm/. "$tmp"
+          (cd "$tmp" && npm version "$VERSION" --no-git-tag-version && npm pack --pack-destination "$tmp")
+          mv "$tmp"/edison-watch-message-mcp-"$VERSION".tgz dist/message-mcp-npm.tgz
       - name: GitHub release
         run: gh release create "v$VERSION" dist/* --title "v$VERSION" --generate-notes --verify-tag
       - name: Homebrew formula
@@ -53,10 +68,6 @@ jobs:
           git add Formula/
           git commit -m "Homebrew formulae for v$VERSION"
           git push origin HEAD:main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
       - name: npm launcher
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

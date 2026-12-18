@@ -8,7 +8,10 @@ git tag v0.3.0 && git push origin v0.3.0
 
 1. Two variants per platform, `message-mcp-*` (full) and `message-mcp-lite-*` (no Telegram, no LINE), as native builds on GitHub runners: linux amd64/arm64, macOS arm64 + Intel (on an Apple Silicon
    runner), windows amd64. Each binary is smoke-tested with `--version` where the runner can run it.
-2. `checksums.txt` (SHA-256) and a GitHub release with all archives.
+2. `checksums.txt` (SHA-256) and a GitHub release with all archives, plus the npm launcher
+   versioned to the release as `message-mcp-npm.tgz`. That runs without npm:
+   `npx -y https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-npm.tgz`
+   (the SealGate marketplace's Messages (Local) uses it until the npm package is published).
 3. `Formula/message-mcp.rb` and `Formula/message-mcp-lite.rb` regenerated from the checksums and committed to `main`.
 4. The npm launcher `@edison-watch/message-mcp` published at the same version.
 
