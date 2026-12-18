@@ -89,8 +89,8 @@ var registry = []Def{
 		Note:  "a browser window opens on x.com and the user signs in there as usual; without a browser (or in remote mode), the user pastes the ct0 and auth_token cookies from x.com into a one-use login form",
 		Prefs: loginprefs.Prefs{BrowserFlow: "cookies"}},
 	{ID: "line", Name: "LINE", New: nil, // filled in by networks_line.go unless built with -tags noline
-		PatchExample: lineQRLogin, LocalOnly: true,
-		Note: "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
+		PatchExample: lineQRLogin,
+		Note:         "login by scanning a QR code in LINE on your phone (default), or by email and password then a PIN; signs out LINE for Chrome"},
 }
 
 // All returns the networks available in this build, in display order.
