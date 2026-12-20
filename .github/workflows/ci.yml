@@ -69,8 +69,10 @@ jobs:
           cd third_party/ffmpeg-go && go test ./...
       - name: Login smoke driver tests
         run: python3 -m unittest scripts/test_login_smoke.py
-      - name: npm launcher syntax
-        run: node --check npm/bin/message-mcp.js
+      - name: npm launcher
+        run: |
+          node --check npm/bin/message-mcp.js
+          node --test npm/test/launcher.test.js
 
   build:
     needs: [changes, test]

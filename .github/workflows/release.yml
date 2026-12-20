@@ -5,7 +5,8 @@ name: release
 # an updated Homebrew formula, and the npm launcher on npm.
 on:
   push:
-    tags: ["v*"]
+    # Stable tags only: demo prereleases (v*-beta.N) come from release-demo.yml.
+    tags: ["v*", "!v*-*"]
 
 permissions:
   contents: write
@@ -46,10 +47,11 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      # The launcher, versioned to this release, for
-      # `npx -y https://github.com/Edison-Watch/message-mcp/releases/download/vX.Y.Z/message-mcp-npm.tgz`
-      # (no npm account needed). Packed from a copy, so the npm publish below
-      # still starts from the repo's package.json.
+      # The launcher, for
+      # `npx -y https://github.com/Edison-Watch/message-mcp/releases/latest/download/message-mcp-npm.tgz`
+      # (no npm account needed; it runs the newest release on its channel, not
+      # this one). Packed from a copy, so the npm publish below still starts
+      # from the repo's package.json.
       - name: npm launcher tarball
         run: |
           tmp=$(mktemp -d)

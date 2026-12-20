@@ -9,9 +9,27 @@ git tag v0.3.0 && git push origin v0.3.0
 1. Two variants per platform, `message-mcp-*` (full) and `message-mcp-lite-*` (no Telegram, no LINE), as native builds on GitHub runners: linux amd64/arm64, macOS arm64 + Intel (on an Apple Silicon
    runner), windows amd64. Each binary is smoke-tested with `--version` where the runner can run it.
 2. `checksums.txt` (SHA-256) and a GitHub release with all archives, plus the npm launcher
-   versioned to the release as `message-mcp-npm.tgz`. That runs without npm:
-   `npx -y https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-npm.tgz`
-   (the SealGate marketplace's Messages (Local) uses it until the npm package is published).
+   as `message-mcp-npm.tgz`. That runs without npm:
+   `npx -y https://github.com/Edison-Watch/message-mcp/releases/latest/download/message-mcp-npm.tgz`.
+   The launcher runs the newest release on its channel, not the one it came with: on start it
+   looks that release up (at most every 15 minutes), downloads its build if it is not cached,
+   checks it against `checksums.txt` and keeps the previous one to fall back to. So publishing a
+   release is all it takes: each device that launches message-mcp this way moves to it the first
+   time its daemon starts message-mcp after its next check, which can be up to 15 minutes after
+   the release. Offline, it runs the newest cached build of its channel (demo also takes a
+   cached stable one); a device with nothing cached cannot start until it is online, since the
+   launcher tarball holds no binary.
+
+   | Channel | Releases | Found via | Launch |
+   |---|---|---|---|
+   | stable (default) | `vX.Y.Z`, this workflow | GitHub's `/releases/latest` redirect | `npx -y <url>` |
+   | demo | `vX.Y.Z-beta.N`, `release-demo.yml` on each push to `main` that changes shipped code | the newest `-beta.N` in `releases.atom` | `npx -y <url> --channel=demo` |
+
+   The two lineages never mix: demo does not jump to a newer stable, stable never takes a
+   beta. Demo runs stable until its first build exists. The SealGate demo dashboard's catalog
+   entry carries `--channel=demo`; every other one leaves it out. `--pin=X.Y.Z` (or
+   `MESSAGE_MCP_VERSION`) runs one release; `MESSAGE_MCP_CHANNEL` overrides the channel on a
+   device. Launcher options go before message-mcp's own arguments and are not passed on.
 3. `Formula/message-mcp.rb` and `Formula/message-mcp-lite.rb` regenerated from the checksums and committed to `main`.
 4. The npm launcher `@edison-watch/message-mcp` published at the same version.
 
