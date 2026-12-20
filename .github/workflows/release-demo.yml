@@ -1,0 +1,88 @@
+name: release (demo)
+
+# Every push to main that changes what ships publishes a DEMO prerelease:
+# binaries for every platform, checksums.txt and the npm launcher, on a GitHub
+# prerelease tagged v<next stable>-beta.<run> (v0.3.1-beta.42 while the newest
+# stable is v0.3.0). So a demo build always sorts above the stable it follows
+# and below the stable that replaces it.
+#
+# The demo lineage is what `--channel=demo` launches (npm/bin/message-mcp.js):
+# the SealGate demo dashboard's Messages (Local) runs the newest demo build,
+# while the stable lineage (release.yml, v<X.Y.Z> tags, GitHub's "Latest")
+# serves everyone else. A prerelease is never "Latest", so nothing on the
+# stable channel can pick one up. No Homebrew formula and no npm publish:
+# those are stable-only.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "Formula/**" # release.yml commits formulae to main after each stable
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+# A burst of merges publishes once, for the newest commit.
+concurrency:
+  group: release-demo
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stable=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          stable=${stable#v}
+          if [[ "$stable" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            next="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+          else
+            next=0.1.0
+          fi
+          echo "version=${next}-beta.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "demo build ${next}-beta.${{ github.run_number }} (newest stable: ${stable:-none})"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum message-mcp-* > checksums.txt && cat checksums.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm launcher tarball
+        run: |
+          tmp=$(mktemp -d)
+          cp -R npm/. "$tmp"
+          (cd "$tmp" && npm version "$VERSION" --no-git-tag-version && npm pack --pack-destination "$tmp")
+          mv "$tmp"/edison-watch-message-mcp-"$VERSION".tgz dist/message-mcp-npm.tgz
+      - name: GitHub prerelease
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --prerelease --latest=false \
+            --title "v$VERSION (demo)" \
+            --notes "Demo build of ${GITHUB_SHA::7} from main. Runs on the demo channel (\`--channel=demo\`); stable installs never pick it up."

@@ -57,7 +57,7 @@ Ask in plain words. The agent picks the tools and the app, and the [policy gate]
 
 Lite build (18 MB instead of 29 MB, without Telegram and LINE): `MESSAGE_MCP_VARIANT=lite` with npx, `brew install message-mcp-lite`, or the `VARIANT=lite` Docker build arg when hosting your own.
 
-Homebrew needs `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp` first. npx and Homebrew download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md). Until `@edison-watch/message-mcp` is on npm, run a release's launcher straight from GitHub: `npx -y https://github.com/Edison-Watch/message-mcp/releases/download/vX.Y.Z/message-mcp-npm.tgz`.
+Homebrew needs `brew tap edison-watch/message-mcp https://github.com/Edison-Watch/message-mcp` first. npx and Homebrew download release binaries, so they work from the first tagged release; until then, [build from source](docs/BUILDING.md). Until `@edison-watch/message-mcp` is on npm, run the launcher straight from GitHub: `npx -y https://github.com/Edison-Watch/message-mcp/releases/latest/download/message-mcp-npm.tgz`. The launcher always runs the newest stable release (checked at most every 15 minutes); `--channel=demo` follows the demo builds of `main` instead, and `--pin=X.Y.Z` stays on one release ([details](docs/RELEASING.md)).
 
 Then ask your agent to link an account. It walks you through the QR code, phone code or sign-in page.
 
