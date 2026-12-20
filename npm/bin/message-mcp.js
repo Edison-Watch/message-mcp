@@ -195,10 +195,16 @@ function cachedVersions(root, variant, goos, arches) {
   return newestFirst(names.filter((v) => VERSION_RE.test(v) && cachedBin(root, v, variant, goos, arches)));
 }
 
-// The newest cached version to fall back to: this channel's lineage first.
+// The newest cached version to fall back to. Stable never falls back to a
+// demo build; demo falls back to stable, as it runs stable before its first
+// build exists.
 function fallbackVersion(root, channel, variant, goos, arches) {
   const all = cachedVersions(root, variant, goos, arches);
-  return all.find((v) => lineageOf(v) === channel) || all[0] || null;
+  for (const lineage of channel === "demo" ? ["demo", "stable"] : ["stable"]) {
+    const v = all.find((c) => lineageOf(c) === lineage);
+    if (v) return v;
+  }
+  return null;
 }
 
 // Download, verify and unpack this version's build into the cache. Returns

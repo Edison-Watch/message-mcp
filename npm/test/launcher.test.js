@@ -77,7 +77,8 @@ function run(gh, env = {}, args = ["--probe"]) {
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
-    child.on("exit", (code) => resolve({ code, stdout: stdout.trim(), stderr }));
+    // "close", not "exit": it waits for stdout and stderr to drain.
+    child.on("close", (code) => resolve({ code, stdout: stdout.trim(), stderr }));
   });
 }
 
@@ -262,4 +263,17 @@ test("demo with the feed down runs its last demo build", { skip }, async (t) => 
   const r = await run(gh, {}, ["--channel=demo", "--probe"]);
   assert.strictEqual(r.stdout, "message-mcp 9.2.0-beta.1 --probe", r.stderr);
   assert.match(r.stderr, /could not check for the latest demo release/);
+});
+
+test("stable offline never falls back to a cached demo build", { skip }, async (t) => {
+  const gh = await fakeGitHub(t);
+  gh.publish("9.2.0-beta.1");
+  const demo = await run(gh, {}, ["--channel=demo", "--probe"]);
+  assert.strictEqual(demo.stdout, "message-mcp 9.2.0-beta.1 --probe", demo.stderr);
+  // No stable release can be found or fetched, and only a demo build is cached.
+  gh.feedDown = true;
+  const r = await run(gh);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.stdout, "");
+  assert.match(r.stderr, /could not check for the latest stable release/);
 });

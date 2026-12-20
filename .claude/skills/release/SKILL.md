@@ -11,14 +11,17 @@ rest: native builds for linux amd64/arm64, macOS arm64/Intel and windows amd64
 the Homebrew formulae committed to `main`, and the npm package (only when the
 `NPM_TOKEN` secret exists). See `docs/RELEASING.md`.
 
-Devices pick a release up by themselves. Everything that launches message-mcp
-through the npm launcher (`npx -y .../releases/latest/download/message-mcp-npm.tgz`,
-which is what the SealGate dashboards' Messages (Local) entry runs) moves to the
-newest stable the next time its daemon starts message-mcp, at most 15 minutes
-after the release. Nothing on a dashboard changes for a release.
+Devices pick a release up by themselves. Every stable-channel launch of the npm
+launcher (`npx -y .../releases/latest/download/message-mcp-npm.tgz`, which is
+what the release dashboard's Messages (Local) entry runs) moves to the newest
+stable the first time its daemon starts message-mcp after the launcher's next
+check. The launcher checks at most every 15 minutes, so a start soon after the
+release may still run the old one; the update needs a start, not just time.
+Nothing on a dashboard changes for a release.
 
 Demo builds are not released by hand: `release-demo.yml` publishes a
-`vX.Y.Z-beta.N` prerelease on every push to `main`, and the demo dashboard's
+`vX.Y.Z-beta.N` prerelease on every push to `main` that changes shipped code
+(not docs, Markdown, `Formula/` or `ci.yml`), and the demo dashboard's
 `--channel=demo` runs the newest one. Never push a `-beta` tag yourself.
 
 ## 1. What's shipping
@@ -26,12 +29,13 @@ Demo builds are not released by hand: `release-demo.yml` publishes a
 1. `git fetch origin main --tags`
 2. Newest stable: `gh release view --json tagName --jq .tagName` (GitHub's
    "Latest"; never a demo prerelease).
-3. `git log --format="%h %s (%an)" <tag>..origin/main -- . ':!docs' ':!*.md' ':!Formula'`
+3. `git log --format="%h %s (%an)" <tag>..origin/main -- . ':!docs' ':!*.md' ':!Formula' ':!.github/workflows/ci.yml'`
    - Empty: say there is nothing to release and stop.
    - Otherwise list the commits, grouped as features, fixes and other.
-4. CI must be green on the commit you will tag:
-   `gh run list --branch main --workflow ci.yml --limit 1`. If it is red or
-   running, say so and wait; do not tag a red commit.
+4. CI must be green on the exact commit you will tag (`git rev-parse origin/main`):
+   `gh run list --branch main --workflow ci.yml --limit 5 --json headSha,status,conclusion`.
+   The run whose `headSha` is that commit must be `completed` / `success`. If it
+   is red, running or missing, say so and wait; do not tag an untested commit.
 
 ## 2. Version
 
@@ -73,20 +77,22 @@ Check each, and report each one plainly, failures included:
    ```
    C=$(mktemp -d)
    MESSAGE_MCP_CACHE=$C npm_config_cache=$C/npm npx -y https://github.com/Edison-Watch/message-mcp/releases/latest/download/message-mcp-npm.tgz --version
-   rm -rf "$C"
+   status=$?; rm -rf "$C"; (exit $status)
    ```
    prints `message-mcp X.Y.Z`.
-4. **Homebrew**: `git log origin/main -1 -- Formula/` is "Homebrew formulae
-   for vX.Y.Z".
+4. **Homebrew**: after the run finishes, `git fetch origin main` again (the
+   workflow pushes the formula commit), then `git log origin/main -1 -- Formula/`
+   is "Homebrew formulae for vX.Y.Z".
 5. **npm**: if the run warned "NPM_TOKEN secret not set; skipping npm publish",
    say the npm package was **not** published (the launcher tarball above still
    works without it). Otherwise `npm view @edison-watch/message-mcp version`
    is X.Y.Z.
-6. **Demo channel**: the next push to `main` publishes `vX.Y.(Z+1)-beta.N`.
+6. **Demo channel**: the next push to `main` that changes shipped code publishes `vX.Y.(Z+1)-beta.N`.
    Nothing to do now; mention that demo stays on its newest beta until then.
 
 ## 6. Report
 
 One short summary: the version, what shipped, each check's result, and that
-devices running Messages (Local) move to it on their next restart of
-message-mcp (within 15 minutes of the release).
+stable-channel devices running Messages (Local) move to it the first time
+message-mcp starts after their launcher's next check (it checks at most every
+15 minutes).
