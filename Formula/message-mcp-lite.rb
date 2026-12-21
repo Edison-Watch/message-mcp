@@ -2,29 +2,29 @@
 class MessageMcpLite < Formula
   desc "Messaging accounts for AI agents over MCP (no Telegram or LINE, smaller)"
   homepage "https://github.com/Edison-Watch/message-mcp"
-  version "0.3.0"
+  version "0.3.1"
   license "AGPL-3.0-only"
   conflicts_with "message-mcp", because: "both install a message-mcp binary"
 
   on_macos do
     on_arm do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-lite-darwin-arm64.tar.gz"
-      sha256 "9d0b1f84f37a3280a983e2538826f89adb6fef1f776177c828ee7ffe1d305c18"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-lite-darwin-arm64.tar.gz"
+      sha256 "7fa4d50147ed82f889d9df32638e30a501605c921a5fdf7c6be119b51b87032b"
     end
     on_intel do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-lite-darwin-amd64.tar.gz"
-      sha256 "eef4ac2c7e7de42d381bcba4cecaf68d1b28546726c7cfe3ee641f7f4ac0e4ac"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-lite-darwin-amd64.tar.gz"
+      sha256 "26d98f1925dba44d508bcd957f817cdccbd8f764b30a43018ef4ea5023bbc8d5"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-lite-linux-arm64.tar.gz"
-      sha256 "b496754317091308fec07904f25357d9e055cb1b602cc37779e7da6a6682cc2c"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-lite-linux-arm64.tar.gz"
+      sha256 "583b5fef9ff676e710b26f66500342444c29973a5e99f6e4acf6f34c93ad97b9"
     end
     on_intel do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-lite-linux-amd64.tar.gz"
-      sha256 "47d5b88a219232f2f442f695f010cc0639f3b4b3b653072b588e69d00907a816"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-lite-linux-amd64.tar.gz"
+      sha256 "7e2e408ccb062b0c0b55ff9f4dda329216254090805cd84ac27eb5187ca62d31"
     end
   end
 

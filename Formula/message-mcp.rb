@@ -2,29 +2,29 @@
 class MessageMcp < Formula
   desc "Messaging accounts (WhatsApp, Telegram, Messenger, ...) for AI agents over MCP"
   homepage "https://github.com/Edison-Watch/message-mcp"
-  version "0.3.0"
+  version "0.3.1"
   license "AGPL-3.0-only"
   conflicts_with "message-mcp-lite", because: "both install a message-mcp binary"
 
   on_macos do
     on_arm do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-darwin-arm64.tar.gz"
-      sha256 "ca717c53c3684fdf0192fd64522797c6897768a7308757df8477e4d30d386da6"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-darwin-arm64.tar.gz"
+      sha256 "80e433f6cdb86a1782a22edaf4f7bb2b195229297f0b5f2ff8668f1193abe93a"
     end
     on_intel do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-darwin-amd64.tar.gz"
-      sha256 "41155180d9c02abde807a54fae8676b820ded7604cc3de708e8155ffbf71f213"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-darwin-amd64.tar.gz"
+      sha256 "06297d9cf664229747f9b0a66f949f0064eeb7dd46beac1869b41ef8db8189c0"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-linux-arm64.tar.gz"
-      sha256 "0b29925de67046d7356c49d046a9ca2605c3f23f93daff42843bfdb947eaf2d5"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-linux-arm64.tar.gz"
+      sha256 "39aacf21d87d34da181f0d308407b2bded89aa905f3bfa3b26e464a2e29434b2"
     end
     on_intel do
-      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.0/message-mcp-linux-amd64.tar.gz"
-      sha256 "969c8e02282ac38d5f12e6295be2513880d11f89150986d38daa7e86228ee577"
+      url "https://github.com/Edison-Watch/message-mcp/releases/download/v0.3.1/message-mcp-linux-amd64.tar.gz"
+      sha256 "3afd5b47099129f4eac2973b463139bc6276651fd7ebb96304a8f04e57dc49a7"
     end
   end
 
