@@ -122,8 +122,16 @@ func TestUsersHaveSeparateAccounts(t *testing.T) {
 	if bobAudit, _ := callTool(t, ts, "bob", "audit_log", nil); bobAudit != "No send attempts yet." {
 		t.Fatalf("bob sees alice's audit log: %s", bobAudit)
 	}
-	if bobChats, _ := callTool(t, ts, "bob", "alpha_chats", nil); bytes.Contains([]byte(bobChats), []byte(chatID)) {
-		t.Fatalf("bob sees alice's chat: %s", bobChats)
+	// Bob links his own account, or the tools would refuse before looking.
+	callTool(t, ts, "bob", "login_start", map[string]any{"network": "alpha"})
+	if text, isErr = callTool(t, ts, "bob", "login_submit", map[string]any{"values": map[string]any{"username": "bob_on_alpha"}}); isErr {
+		t.Fatalf("bob login submit: %s", text)
+	}
+	if text, isErr = callTool(t, ts, "bob", "alpha_chats", nil); isErr || strings.Contains(text, chatID) {
+		t.Fatalf("bob's chats: error=%v %s", isErr, text)
+	}
+	if text, isErr = callTool(t, ts, "bob", "alpha_read", map[string]any{"query": "alice"}); isErr || strings.Contains(text, "hi alice") {
+		t.Fatalf("bob's search: error=%v %s", isErr, text)
 	}
 
 	// Each user's data lives in their own directory.

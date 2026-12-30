@@ -17,7 +17,7 @@ launches it on demand; nothing runs in the background and nothing is hosted.
 | Platforms | macOS, Linux, Windows |
 | Install | `npx message-mcp` and Homebrew (tap this repo by URL; formula updated by GoReleaser) |
 | Audience | Open-source on-device core; the hosted remote MCP is the paid product (see the licensing section) |
-| Accounts | One account per network per install |
+| Accounts | One or more per network |
 | History | Rolling 30-day window in a local SQLite DB, encrypted with a key held in the OS keychain |
 
 Measured footprint of a WhatsApp-only build: **16 MB** binary (6 MB gzipped), **~23 MB** RAM
