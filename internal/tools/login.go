@@ -21,8 +21,10 @@ import (
 // bridgev2 models every network's login as steps (user input, cookies,
 // display-and-wait, complete); we expose the current step to the agent.
 type loginSession struct {
-	net  *Net
-	mu   sync.Mutex
+	net *Net
+	mu  sync.Mutex
+	// told is set once the caller knows the network's tools are listed.
+	told bool
 	proc bridgev2.LoginProcess
 	step *bridgev2.LoginStep
 	err  error

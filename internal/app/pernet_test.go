@@ -2,14 +2,18 @@ package app_test
 
 import (
 	"encoding/base64"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 )
@@ -72,6 +76,14 @@ func TestToolListFollowsLinkedNetworks(t *testing.T) {
 			if !want {
 				t.Fatalf("%s: unexpected list_changed", what)
 			}
+			// The caller hears it twice here: on its call and as a listener.
+			for quiet := false; !quiet; {
+				select {
+				case <-changed:
+				case <-time.After(200 * time.Millisecond):
+					quiet = true
+				}
+			}
 		case <-time.After(wait):
 			if want {
 				t.Fatalf("%s: no list_changed", what)
@@ -104,6 +116,65 @@ func TestToolListFollowsLinkedNetworks(t *testing.T) {
 }
 
 // oneMessage links a network and returns a chat with one incoming message.
+// A gateway opens a session per call and never listens, so the call that
+// changes the list must carry the notification itself.
+func TestTheCallThatChangesTheListSaysSo(t *testing.T) {
+	h := setup(t, policy.DefaultConfig())
+	web := httptest.NewServer(server.NewStreamableHTTPServer(h.srv))
+	defer web.Close()
+	call := func(tool string, args map[string]any) (told bool) {
+		t.Helper()
+		c, err := client.NewStreamableHttpClient(web.URL + "/mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		var heard atomic.Bool
+		c.OnNotification(func(n mcp.JSONRPCNotification) {
+			if n.Method == mcp.MethodNotificationToolsListChanged {
+				heard.Store(true)
+			}
+		})
+		if err := c.Start(h.ctx); err != nil {
+			t.Fatal(err)
+		}
+		init := mcp.InitializeRequest{}
+		init.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+		if _, err := c.Initialize(h.ctx, init); err != nil {
+			t.Fatal(err)
+		}
+		req := mcp.CallToolRequest{}
+		req.Params.Name, req.Params.Arguments = tool, args
+		if res, err := c.CallTool(h.ctx, req); err != nil || res.IsError {
+			t.Fatalf("%s: %v %v", tool, err, res)
+		}
+		return heard.Load()
+	}
+	link := func(user string) bool {
+		t.Helper()
+		if call("login_start", map[string]any{"network": "alpha"}) {
+			t.Error("login_start: told before anything changed")
+		}
+		return call("login_submit", map[string]any{"values": map[string]any{"username": user}})
+	}
+
+	if !link("one") {
+		t.Error("first account: not told")
+	}
+	if call("login_status", nil) {
+		t.Error("login_status: told twice")
+	}
+	if link("two") {
+		t.Error("second account: told, but no tools changed")
+	}
+	if call("logout", map[string]any{"network": "alpha", "login_id": "one"}) {
+		t.Error("one of two accounts removed: told, but no tools changed")
+	}
+	if !call("logout", map[string]any{"network": "alpha", "login_id": "two"}) {
+		t.Error("last account removed: not told")
+	}
+}
+
 func (h *harness) oneMessage(network, room string, image []byte) (chatID, messageID string) {
 	h.t.Helper()
 	ul, _ := h.nets[network].Bridge.GetExistingUserLoginByID(h.ctx, "me")

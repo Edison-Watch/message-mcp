@@ -77,6 +77,26 @@ func (t *Tools) AccountsChanged(ctx context.Context) {
 	t.server.SendNotificationToAllClients(mcp.MethodNotificationToolsListChanged, nil)
 }
 
+// tellCaller notifies the caller once when its login is complete and the
+// network's tools are new.
+func (t *Tools) tellCaller(ctx context.Context, ls *loginSession) {
+	ls.mu.Lock()
+	tell := !ls.told && ls.err == nil && ls.step != nil && ls.step.Type == bridgev2.LoginStepTypeComplete
+	ls.told = ls.told || tell
+	ls.mu.Unlock()
+	if tell {
+		t.notifyCaller(ctx)
+	}
+}
+
+// notifyCaller sends list_changed on the running call, ahead of its reply. The
+// broadcast in AccountsChanged reaches only sessions that are listening, which
+// a gateway that opens a session per call is not.
+func (t *Tools) notifyCaller(ctx context.Context) {
+	// Fails only when the caller has no session to notify.
+	_ = t.server.SendNotificationToClient(ctx, mcp.MethodNotificationToolsListChanged, nil)
+}
+
 func (t *Tools) linkedNets(ctx context.Context) []string {
 	var out []string
 	for _, n := range t.nets {

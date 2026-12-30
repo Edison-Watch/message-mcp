@@ -273,7 +273,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	loginCtx, cancel := context.WithCancel(n.Bridge.BackgroundCtx)
 	// Connectors log through the context; without a logger their warnings vanish.
 	loginCtx = n.Bridge.Log.With().Str("login_network", n.ID).Logger().WithContext(loginCtx)
-	t.login = &loginSession{net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser, inboxURL: inboxURL,
+	t.login = &loginSession{told: n.isLinked(ctx), net: n, proc: proc, ctx: loginCtx, cancel: cancel, formHost: t.formHost, browser: t.browser, inboxURL: inboxURL,
 		onComplete: func() { t.AccountsChanged(n.Bridge.BackgroundCtx) }}
 	ls := t.login
 	// Keep a password challenge or a failed form from ever switching a
@@ -286,6 +286,7 @@ func (t *Tools) loginStart(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		ls.logFailure("Could not start the sign-in", err, nil)
 		return errResult("could not start %s login: %v", n.ID, err)
 	}
+	t.tellCaller(ctx, ls)
 	return ls.result(t.exportDir)
 }
 
@@ -304,6 +305,7 @@ func (t *Tools) loginSubmit(ctx context.Context, req mcp.CallToolRequest) (*mcp.
 	if err := ls.submit(values); err != nil {
 		return errResult("login step failed: %v", err)
 	}
+	t.tellCaller(ctx, ls)
 	return ls.result(t.exportDir)
 }
 
@@ -314,6 +316,7 @@ func (t *Tools) loginStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.Ca
 	if ls == nil {
 		return jsonResult(map[string]any{"status": "not_started"})
 	}
+	t.tellCaller(ctx, ls)
 	return ls.result(t.exportDir)
 }
 
@@ -330,6 +333,9 @@ func (t *Tools) accountLogout(ctx context.Context, req mcp.CallToolRequest) (*mc
 	}
 	ul.Logout(ctx)
 	t.AccountsChanged(ctx)
+	if !n.isLinked(ctx) {
+		t.notifyCaller(ctx)
+	}
 	return jsonResult(map[string]any{"status": "logged_out", "network": n.ID, "login_id": string(ul.ID)})
 }
 

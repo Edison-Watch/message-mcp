@@ -37,6 +37,7 @@ type harness struct {
 	t     *testing.T
 	ctx   context.Context
 	mcp   *client.Client
+	srv   *server.MCPServer
 	tools *tools.Tools
 	fakes map[string]*fakenet.Connector
 	nets  map[string]*tools.Net
@@ -82,7 +83,7 @@ func setupMode(t *testing.T, gateCfg policy.Config, remoteMode bool) *harness {
 	}
 	s := server.NewMCPServer("test", "0", tl.ServerOptions()...)
 	tl.Register(s)
-	h.tools = tl
+	h.tools, h.srv = tl, s
 	c, err := client.NewInProcessClient(s)
 	if err != nil {
 		t.Fatal(err)
