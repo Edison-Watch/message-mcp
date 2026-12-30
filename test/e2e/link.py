@@ -15,6 +15,8 @@ async def main():
             s = json.loads((await c.call_tool("login_status", {})).content[0].text)
             if s.get("status") != "waiting_for_user":
                 out("status ->", json.dumps(s)); break
+        if s.get("status") != "complete":
+            sys.exit("login did not complete")
         await asyncio.sleep(20)  # let the first sync settle
         out("accounts ->", (await c.call_tool("accounts_list", {})).content[0].text)
         out("chats ->", (await c.call_tool("whatsapp_chats", {"limit": 5})).content[0].text)

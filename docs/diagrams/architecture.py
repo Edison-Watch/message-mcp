@@ -127,15 +127,15 @@ def bubble(cx, y, w, h, t):
             + T(cx, y + h / 2 + 8, t, 22, WH, "middle", 500))
 
 
-def tool(x, y, t):
+def tool(x, y, t, size=17):
     """A message-mcp tool call chip; returns (svg, width)."""
-    w = len(t) * 11.4 + 26
+    w = len(t) * size * .67 + 26
     return (f'<rect x="{x}" y="{y}" width="{w:.0f}" height="36" rx="7" fill="{BK}" stroke="{CY}" stroke-width="1.5"/>'
-            + T(x + w / 2, y + 24, t, 17, CY, "middle", 700, True)), w
+            + T(x + w / 2, y + 24, t, size, CY, "middle", 700, True)), w
 
 
 EX = [
-    dict(req="What did I miss today?", tools=["telegram_read"], app="telegram", ok=True,
+    dict(req="What did I miss today?", tools=["telegram_chats", "telegram_read"], app="telegram", ok=True,
          out=("3 chats need a reply", "Team standup, Sam, Priya"),
          screen=chat_screen("telegram", "Team standup", "5 members", "TS", "#e17076", [
              ("date", None, "Yesterday", None),
@@ -171,13 +171,14 @@ for i, e in enumerate(EX):
     col = GN if e["ok"] else CY
     B.append(T(cx - 245, Y_REQ - 10, f"0{i+1}", 16, GR, weight=700, mono=True))
     B.append(bubble(cx, Y_REQ, 470, 64, e["req"]))
-    chips = [tool(0, 0, t) for t in e["tools"]]
+    size = 17 if len(e["tools"]) == 1 else 15
+    chips = [tool(0, 0, t, size) for t in e["tools"]]
     row_w = 40 + 12 + sum(w for _, w in chips) + 8 * (len(chips) - 1) + 12 + 34 + 10 + 38
     x = cx - row_w / 2
     B.append(arrow(cx, Y_REQ + 68, cx, Y_TOOL - 6, CY, 2))
     B.append(mm_logo(x, Y_TOOL, 40)); x += 52
     for t in e["tools"]:
-        c, w = tool(x, Y_TOOL + 2, t); B.append(c); x += w + 8
+        c, w = tool(x, Y_TOOL + 2, t, size); B.append(c); x += w + 8
     x += 4
     B.append(arrow(x, Y_TOOL + 20, x + 34, Y_TOOL + 20, col, 2.5)); x += 44
     B.append(logo(e["app"], x, Y_TOOL + 1, 38) if e["ok"] else I("shield", x, Y_TOOL + 1, 38, CY))

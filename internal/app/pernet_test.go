@@ -111,7 +111,7 @@ func TestToolListFollowsLinkedNetworks(t *testing.T) {
 	// The network drops the last account itself: found by the periodic check.
 	second.Logout(h.ctx)
 	h.wantListed("alpha dropped remotely", "beta")
-	h.tools.AccountsChanged(h.ctx)
+	go h.tools.WatchAccounts(h.ctx, 10*time.Millisecond)
 	notified("alpha dropped remotely", true)
 	h.wantError("alpha_send", map[string]any{"chat_id": "x", "text": "x"}, "not linked")
 }
@@ -193,6 +193,30 @@ func (h *harness) oneMessage(network, room string, image []byte) (chatID, messag
 		return true
 	})
 	return chatID, messageID
+}
+
+func TestABlockedFileIsNotStored(t *testing.T) {
+	cfg := policy.DefaultConfig()
+	cfg.SendingEnabled = false
+	h := setup(t, cfg)
+	h.link("alpha", "me")
+	chatID, _ := h.oneMessage("alpha", "room", nil)
+	stored := func() int {
+		files, err := os.ReadDir(h.nets["alpha"].MC.MediaDir)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return len(files)
+	}
+	before := stored()
+	h.wantError("alpha_send", map[string]any{"chat_id": chatID, "file_name": "a.txt",
+		"file_base64": base64.StdEncoding.EncodeToString([]byte("secret"))}, "blocked by policy")
+	if got := stored(); got != before {
+		t.Errorf("a blocked send stored %d file(s)", got-before)
+	}
+	if e := decode[[]map[string]any](t, h.ok("audit_log", map[string]any{"limit": 1}))[0]; e["outcome"] != "blocked" || e["kind"] != "media" {
+		t.Errorf("audited as %v", e)
+	}
 }
 
 func TestSearchReachesADeletedChat(t *testing.T) {

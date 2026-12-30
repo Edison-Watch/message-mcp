@@ -34,9 +34,9 @@ import (
 // Verbs are the per-network tools, without the network prefix.
 var Verbs = []string{"chats", "read", "send", "react"}
 
-// accountPoll is how often to look for accounts the network itself removed,
+// AccountPoll is how often to look for accounts the network itself removed,
 // e.g. unlinked from the phone.
-const accountPoll = 30 * time.Second
+const AccountPoll = 30 * time.Second
 
 // ---------- tool list ----------
 
@@ -46,9 +46,10 @@ func (t *Tools) ServerOptions() []server.ServerOption {
 	// A list hook rather than WithToolFilter, which also blocks calls: a client
 	// with an old list should hear "not linked", not "tool not found".
 	hooks.AddAfterListTools(func(ctx context.Context, _ any, _ *mcp.ListToolsRequest, res *mcp.ListToolsResult) {
+		linked := t.linkedNets(ctx)
 		var out []mcp.Tool
 		for _, tool := range res.Tools {
-			if n := t.toolNet[tool.Name]; n == nil || n.isLinked(ctx) {
+			if n := t.toolNet[tool.Name]; n == nil || slices.Contains(linked, n.ID) {
 				out = append(out, tool)
 			}
 		}
@@ -108,9 +109,9 @@ func (t *Tools) linkedNets(ctx context.Context) []string {
 }
 
 // WatchAccounts keeps the tool list right when an account goes away without a
-// logout call. It returns when ctx ends.
-func (t *Tools) WatchAccounts(ctx context.Context) {
-	tick := time.NewTicker(accountPoll)
+// logout call, checking at every interval. It returns when ctx ends.
+func (t *Tools) WatchAccounts(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
 		select {
@@ -508,7 +509,10 @@ func (t *Tools) netSend(ctx context.Context, c *call) (*mcp.CallToolResult, erro
 		}
 		kind, reply = policy.KindReply, (&event.RelatesTo{}).SetReplyTo(orig.ID)
 	}
-	content, policyText := &event.MessageEventContent{MsgType: event.MsgText, Body: text}, text
+	policyText := text
+	build := func() (any, error) {
+		return &event.MessageEventContent{MsgType: event.MsgText, Body: text, RelatesTo: reply}, nil
+	}
 	if b64 != "" || path != "" {
 		data, err := readFile(b64, path)
 		if err != nil {
@@ -517,14 +521,18 @@ func (t *Tools) netSend(ctx context.Context, c *call) (*mcp.CallToolResult, erro
 		if path == "" {
 			path = name
 		}
-		if content, err = c.n.mediaContent(ctx, p, data, filepath.Base(path), text); err != nil {
-			return nil, err
+		build = func() (any, error) {
+			content, err := c.n.mediaContent(ctx, p, data, filepath.Base(path), text)
+			if err != nil {
+				return nil, err
+			}
+			content.RelatesTo = reply
+			return content, nil
 		}
 		sum := sha256.Sum256(data)
 		kind, policyText = policy.KindMedia, "file "+hex.EncodeToString(sum[:])+" "+text
 	}
-	content.RelatesTo = reply
-	return t.send(ctx, c.n, p, c.tool(), kind, event.EventMessage, content, policyText)
+	return t.send(ctx, c.n, p, c.tool(), kind, event.EventMessage, build, policyText)
 }
 
 // readFile returns the bytes to send, from base64 or a local path.
@@ -599,6 +607,8 @@ func (t *Tools) netReact(ctx context.Context, c *call) (*mcp.CallToolResult, err
 	} else if p == nil {
 		return errResult("the chat for this message no longer exists")
 	}
-	content := &event.ReactionEventContent{RelatesTo: event.RelatesTo{Type: event.RelAnnotation, EventID: orig.ID, Key: emoji}}
-	return t.send(ctx, c.n, p, c.tool(), policy.KindReact, event.EventReaction, content, emoji)
+	build := func() (any, error) {
+		return &event.ReactionEventContent{RelatesTo: event.RelatesTo{Type: event.RelAnnotation, EventID: orig.ID, Key: emoji}}, nil
+	}
+	return t.send(ctx, c.n, p, c.tool(), policy.KindReact, event.EventReaction, build, emoji)
 }

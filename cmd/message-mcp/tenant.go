@@ -97,7 +97,7 @@ func startTenant(ctx context.Context, dir string, o tenantOpts, log zerolog.Logg
 	}
 	s := server.NewMCPServer("message-mcp", version, t.ServerOptions()...)
 	t.Register(s)
-	go t.WatchAccounts(ctx)
+	go t.WatchAccounts(ctx, tools.AccountPoll)
 	log.Info().Int("networks", len(nets)).Msg("Accounts opened")
 	return &tenant{server: s, nets: nets, stop: stop}, nil
 }

@@ -473,8 +473,9 @@ func (t *Tools) formatMessage(ctx context.Context, n *Net, e *event.Event) map[s
 	return item
 }
 
-// send runs the policy gate, then the send, then records the outcome.
-func (t *Tools) send(ctx context.Context, n *Net, p *bridgev2.Portal, tool, kind string, evtType event.Type, content any, policyText string) (*mcp.CallToolResult, error) {
+// send runs the policy gate, then the send, then records the outcome. build
+// makes the content once the gate allows it, so a blocked file is never stored.
+func (t *Tools) send(ctx context.Context, n *Net, p *bridgev2.Portal, tool, kind string, evtType event.Type, build func() (any, error), policyText string) (*mcp.CallToolResult, error) {
 	login := string(p.Receiver)
 	if login == "" {
 		if user, _ := n.user(ctx); user != nil {
@@ -498,6 +499,11 @@ func (t *Tools) send(ctx context.Context, n *Net, p *bridgev2.Portal, tool, kind
 	if !d.Allowed {
 		_ = t.gate.Record(ctx, r, d, "blocked", "", "")
 		return errResult("blocked by policy [%s]: %s", d.Rule, d.Reason)
+	}
+	content, err := build()
+	if err != nil {
+		_ = t.gate.Record(ctx, r, d, "failed", "", err.Error())
+		return nil, err
 	}
 	evtID, sendErr := n.MC.SendAsUser(ctx, p.MXID, evtType, content, sendTimeout)
 	if sendErr != nil {
