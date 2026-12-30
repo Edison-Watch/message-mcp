@@ -166,10 +166,10 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 		if formBlocked(ls.net, step) {
 			next := "This login requires a provider webview. Choose another login flow."
 			if ls.net.BrowserFlow != "" {
-				next = "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart account_login_start with another flow."
+				next = "This step must run in a browser on the user's computer. Run message-mcp locally (npx @edison-watch/message-mcp) with Chrome, Edge or Brave installed, or restart login_start with another flow."
 			}
 			if browserErr != nil {
-				next = "The sign-in window failed (" + browserErr.Error() + "). Restart account_login_start to try again."
+				next = "The sign-in window failed (" + browserErr.Error() + "). Restart login_start to try again."
 			}
 			return jsonResult(map[string]string{"network": ls.net.ID, "status": "unsupported_step", "next": next})
 		}
@@ -201,7 +201,7 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 		}
 	}
 	if ls.verifying {
-		return jsonResult(map[string]string{"network": ls.net.ID, "status": "processing", "next": "The network is checking what the user entered. Poll account_login_status."})
+		return jsonResult(map[string]string{"network": ls.net.ID, "status": "processing", "next": "The network is checking what the user entered. Poll login_status."})
 	}
 	if err != nil || step == nil || step.Type == bridgev2.LoginStepTypeComplete {
 		return stepResult(ls.net.ID, step, err, exportDir, nil)
@@ -211,23 +211,23 @@ func (ls *loginSession) result(exportDir string) (*mcp.CallToolResult, error) {
 	}
 	extra := map[string]any{"login_url": ls.page.url}
 	if browserErr != nil {
-		extra["note"] = "The sign-in window did not finish (" + browserErr.Error() + "), so the sign-in page is the fallback. Restarting account_login_start opens a new window."
+		extra["note"] = "The sign-in window did not finish (" + browserErr.Error() + "), so the sign-in page is the fallback. Restarting login_start opens a new window."
 	}
 	if ls.inboxURL != "" && step.Type == bridgev2.LoginStepTypeCookies {
 		extra["browser_url"] = ls.inboxURL
-		extra["next"] = "The regular browser tab does not automatically link the account. Give the user login_url to finish linking locally. Never ask for credentials in chat. Poll account_login_status."
+		extra["next"] = "The regular browser tab does not automatically link the account. Give the user login_url to finish linking locally. Never ask for credentials in chat. Poll login_status."
 		if ls.tabOpenErr != nil {
 			extra["note"] = "Could not launch the browser. Open browser_url in your signed-in browser."
 		}
 	} else if ls.tabBrowser != "" && ls.inboxURL == "" && step.Type != bridgev2.LoginStepTypeDisplayAndWait {
-		extra["next"] = "Finish sign-in in the regular browser tab. If it doesn't open, give the user login_url. Keep passwords and codes out of chat. Poll account_login_status."
+		extra["next"] = "Finish sign-in in the regular browser tab. If it doesn't open, give the user login_url. Keep passwords and codes out of chat. Poll login_status."
 		if ls.tabOpenErr != nil {
 			extra["note"] = "Could not open the browser. Use login_url to finish signing in."
 		}
 	} else if !needsLocalForm(step) && step.Type == bridgev2.LoginStepTypeUserInput {
-		extra["next"] = "The user can answer this on the sign-in page (login_url), or you can ask them and call account_login_submit. Then poll account_login_status."
+		extra["next"] = "The user can answer this on the sign-in page (login_url), or you can ask them and call login_submit. Then poll login_status."
 	} else if step.Type != bridgev2.LoginStepTypeDisplayAndWait {
-		extra["next"] = "Give the user login_url (the same link as before, if they already have it). They finish every step there. Poll account_login_status until it is complete."
+		extra["next"] = "Give the user login_url (the same link as before, if they already have it). They finish every step there. Poll login_status until it is complete."
 	}
 	return stepResult(ls.net.ID, step, nil, exportDir, extra)
 }

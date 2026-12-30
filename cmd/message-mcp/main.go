@@ -251,7 +251,7 @@ func lockDown(dataDir string) {
 }
 
 // retentionLoop prunes stored messages and media past the retention window,
-// and clears files handed to the agent by media_download after a day.
+// and clears exported files (downloaded media, login QR codes) after a day.
 func retentionLoop(ctx context.Context, nets []*tools.Net, exportDir string, log zerolog.Logger) {
 	tick := time.NewTicker(time.Hour)
 	defer tick.Stop()

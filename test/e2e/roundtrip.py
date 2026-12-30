@@ -13,7 +13,7 @@ async def main():
         await asyncio.sleep(8)
         await call(c, "accounts_list", {})
         for i in range(200):  # up to ~10 min for an incoming message
-            r = await c.call_tool("chats_list", {"limit": 5}, raise_on_error=False)
+            r = await c.call_tool("whatsapp_chats", {"limit": 5}, raise_on_error=False)
             t = r.content[0].text
             if t.startswith("["):
                 break
@@ -21,12 +21,12 @@ async def main():
             await asyncio.sleep(3)
         else:
             out("no chats arrived"); return
-        chats = json.loads(await call(c, "chats_list", {"limit": 5}))
+        chats = json.loads(await call(c, "whatsapp_chats", {"limit": 5}))
         chat = chats[0]["chat_id"]
-        msgs = json.loads(await call(c, "messages_read", {"chat_id": chat, "limit": 5}))
+        msgs = json.loads(await call(c, "whatsapp_read", {"chat_id": chat, "limit": 5}))
         last = msgs[-1]["message_id"]
-        await call(c, "messages_reply", {"message_id": last, "text": "Hi from message-mcp 👋 (single binary, no Matrix)"})
-        await call(c, "messages_react", {"message_id": last, "emoji": "👍"})
+        await call(c, "whatsapp_send", {"chat_id": chat, "reply_to": last, "text": "Hi from message-mcp 👋 (single binary, no Matrix)"})
+        await call(c, "whatsapp_react", {"message_id": last, "emoji": "👍"})
         await asyncio.sleep(3)
-        await call(c, "messages_read", {"chat_id": chat, "limit": 5})
+        await call(c, "whatsapp_read", {"chat_id": chat, "limit": 5})
 asyncio.run(main())

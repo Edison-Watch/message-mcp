@@ -50,13 +50,22 @@ const (
 	RuleBroadcast  = "no_broadcast"
 )
 
+// What a send carries. Stored in the audit log; reactions skip the broadcast rule.
+const (
+	KindText  = "text"
+	KindReply = "reply"
+	KindMedia = "media"
+	KindReact = "react"
+)
+
 type Request struct {
-	Tool        string // messages_send, messages_reply, messages_react, media_send
-	Account     string // login ID
+	Tool        string // the MCP tool called, e.g. whatsapp_send
+	Network     string // network ID
+	Kind        string // KindText, KindReply, KindMedia or KindReact
+	Account     string // network ID and login ID, "whatsapp:123"
 	ChatID      string
 	Text        string    // message text, caption, emoji, or "file:<sha256>"
 	LastInbound time.Time // newest message from someone else in this chat; zero if none
-	IsReaction  bool      // reactions skip the broadcast rule
 }
 
 type Decision struct {
@@ -83,7 +92,9 @@ CREATE TABLE IF NOT EXISTS mcp_audit (
 	outcome    TEXT NOT NULL, -- blocked | sent | failed
 	rule       TEXT NOT NULL,
 	reason     TEXT NOT NULL,
-	message_id TEXT NOT NULL
+	message_id TEXT NOT NULL,
+	network    TEXT NOT NULL DEFAULT '',
+	kind       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS mcp_audit_account_ts ON mcp_audit (account, ts);
 CREATE TABLE IF NOT EXISTS mcp_account (
@@ -96,7 +107,38 @@ func New(ctx context.Context, db *sql.DB, cfg Config) (*Gate, error) {
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, err
 	}
+	if err := migrateAudit(ctx, db); err != nil {
+		return nil, fmt.Errorf("audit log migration: %w", err)
+	}
 	return &Gate{db: db, cfg: cfg, Now: time.Now}, nil
+}
+
+// migrateAudit adds the network and kind columns to audit logs written before
+// tools were named per network, and fills them in from the account and the old
+// tool name. It fills rows on every start, in case an older binary wrote some.
+func migrateAudit(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, col := range []string{"network", "kind"} {
+		var n int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('mcp_audit') WHERE name=?`, col).Scan(&n); err != nil {
+			return err
+		} else if n == 0 {
+			if _, err = tx.ExecContext(ctx, `ALTER TABLE mcp_audit ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE mcp_audit SET
+		network = substr(account, 1, max(instr(account, ':') - 1, 0)),
+		kind = CASE tool WHEN 'messages_reply' THEN 'reply' WHEN 'messages_react' THEN 'react' WHEN 'media_send' THEN 'media' ELSE 'text' END
+		WHERE kind = ''`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (g *Gate) Config() Config { return g.cfg }
@@ -179,10 +221,10 @@ func (g *Gate) Check(ctx context.Context, r Request) (Decision, error) {
 	} else if n >= dayCap {
 		return Decision{Rule: RuleDayCap, Reason: fmt.Sprintf("rate cap: %d sends in the last 24 hours, limit %d%s", n, dayCap, suffix)}, nil
 	}
-	if !r.IsReaction && g.cfg.BroadcastChats > 0 {
+	if r.Kind != KindReact && g.cfg.BroadcastChats > 0 {
 		var chats int
 		err := g.db.QueryRowContext(ctx,
-			`SELECT COUNT(DISTINCT chat_id) FROM mcp_audit WHERE account=? AND outcome='sent' AND text_hash=? AND chat_id<>? AND ts>=? AND tool<>'messages_react'`,
+			`SELECT COUNT(DISTINCT chat_id) FROM mcp_audit WHERE account=? AND outcome='sent' AND text_hash=? AND chat_id<>? AND ts>=? AND kind<>'react'`,
 			r.Account, NormalizeHash(r.Text), r.ChatID, now.Add(-g.cfg.BroadcastWindow).UnixMilli()).Scan(&chats)
 		if err != nil {
 			return Decision{}, err
@@ -203,14 +245,16 @@ func (g *Gate) Record(ctx context.Context, r Request, d Decision, outcome, messa
 		reason = failure
 	}
 	_, err := g.db.ExecContext(ctx,
-		`INSERT INTO mcp_audit (ts, tool, account, chat_id, text_hash, outcome, rule, reason, message_id) VALUES (?,?,?,?,?,?,?,?,?)`,
-		g.Now().UnixMilli(), r.Tool, r.Account, r.ChatID, NormalizeHash(r.Text), outcome, d.Rule, reason, messageID)
+		`INSERT INTO mcp_audit (ts, tool, account, chat_id, text_hash, outcome, rule, reason, message_id, network, kind) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+		g.Now().UnixMilli(), r.Tool, r.Account, r.ChatID, NormalizeHash(r.Text), outcome, d.Rule, reason, messageID, r.Network, r.Kind)
 	return err
 }
 
 type AuditEntry struct {
 	At        string `json:"at"`
+	Network   string `json:"network"`
 	Tool      string `json:"tool"`
+	Kind      string `json:"kind"`
 	ChatID    string `json:"chat_id"`
 	Outcome   string `json:"outcome"`
 	Rule      string `json:"rule,omitempty"`
@@ -220,7 +264,7 @@ type AuditEntry struct {
 
 func (g *Gate) Audit(ctx context.Context, limit int) ([]AuditEntry, error) {
 	rows, err := g.db.QueryContext(ctx,
-		`SELECT ts, tool, chat_id, outcome, rule, reason, message_id FROM mcp_audit ORDER BY id DESC LIMIT ?`, limit)
+		`SELECT ts, network, tool, kind, chat_id, outcome, rule, reason, message_id FROM mcp_audit ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +273,7 @@ func (g *Gate) Audit(ctx context.Context, limit int) ([]AuditEntry, error) {
 	for rows.Next() {
 		var e AuditEntry
 		var ts int64
-		if err := rows.Scan(&ts, &e.Tool, &e.ChatID, &e.Outcome, &e.Rule, &e.Reason, &e.MessageID); err != nil {
+		if err := rows.Scan(&ts, &e.Network, &e.Tool, &e.Kind, &e.ChatID, &e.Outcome, &e.Rule, &e.Reason, &e.MessageID); err != nil {
 			return nil, err
 		}
 		e.At = time.UnixMilli(ts).Format(time.RFC3339)

@@ -15,12 +15,12 @@ class LoginSmokeTest(unittest.TestCase):
             return driver["tool_error"](tool, {"result": {"isError": True, "content": [{"text": text}]}})
 
         missing = "the existing flow requires a supported network and a local browser"
-        self.assertEqual(reason("account_login_start", missing), missing)
-        self.assertIn("accounts_list", reason("chats_list", "unknown login_id on linkedin"))
-        details = reason("account_login_start", 'could not start linkedin login (flow "x"): private')
+        self.assertEqual(reason("login_start", missing), missing)
+        self.assertIn("accounts_list", reason("linkedin_chats", "unknown login_id on linkedin"))
+        details = reason("login_start", 'could not start linkedin login (flow "x"): private')
         self.assertIn("networks_list", details)
         self.assertNotIn("private", details)
-        self.assertNotIn("private", reason("messages_read", "private message"))
+        self.assertNotIn("private", reason("linkedin_read", "private message"))
 
     @patch("builtins.print")
     def test_login_failure_does_not_print_connector_details(self, output):
@@ -42,8 +42,8 @@ class LoginSmokeTest(unittest.TestCase):
         ])
         args = {"network": "linkedin"}
         self.assertEqual(driver["wait_for_login"](tool, args), "new")
-        self.assertEqual(tool.call_args_list, [call("account_login_start", args)] +
-                         [call("account_login_status", {})] * 4)
+        self.assertEqual(tool.call_args_list, [call("login_start", args)] +
+                         [call("login_status", {})] * 4)
         self.assertEqual(sleep.call_count, 4)
 
     @patch("builtins.print")
@@ -74,8 +74,8 @@ class CheckConnectionTest(unittest.TestCase):
         driver["run_check"](tool, options(login_id="new"))
         self.assertEqual(tool.call_args_list, [
             call("accounts_list", {}), call("accounts_list", {}),
-            call("chats_list", {"network": "linkedin", "login_id": "new", "exclusive_only": True, "limit": 5}),
-            call("messages_read", {"chat_id": "example", "limit": 1}),
+            call("linkedin_chats", {"login_id": "new", "exclusive_only": True, "limit": 5}),
+            call("linkedin_read", {"chat_id": "example", "limit": 1}),
         ])
         self.assertNotIn("private-", str(output.call_args_list))
 
@@ -92,7 +92,7 @@ class CheckConnectionTest(unittest.TestCase):
         ])
         driver["run_check"](tool, options(relink=True, flow="password", check_read=False))
         self.assertEqual(tool.call_args_list[0],
-                         call("account_login_start", {"network": "linkedin", "flow": "password"}))
+                         call("login_start", {"network": "linkedin", "flow": "password"}))
         sleep.assert_called_once()
 
     def test_unscoped_and_wrong_account_chats_never_read(self, _print):

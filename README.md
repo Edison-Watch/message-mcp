@@ -110,21 +110,28 @@ In the cloud, passwords, codes and cookies go into a one-time sign-in page, neve
 </details>
 
 <details>
-<summary>The 20 tools</summary>
+<summary>The tools</summary>
 
-| Group | Tools |
+Each linked app adds four tools, named after it, e.g. `whatsapp_send`:
+
+| Tool | Does |
 |---|---|
-| Accounts | `networks_list`, `accounts_list`, `account_login_start`, `account_login_status`, `account_login_submit`, `account_logout` |
-| Chats | `chats_list`, `chats_search`, `chat_info`, `groups_list`, `group_members` |
-| Messages | `messages_read`, `messages_search`, `messages_send`, `messages_reply`, `messages_react` |
-| Media | `media_download`, `media_send` |
-| Safety | `policy_status`, `audit_log` |
+| `<app>_chats` | List or search chats and groups; one chat's details and members |
+| `<app>_read` | Read or search messages; get an attachment |
+| `<app>_send` | Send text or a file, or reply |
+| `<app>_react` | React with an emoji |
+
+`<app>`: `whatsapp`, `telegram`, `gmessages`, `instagram`, `messenger`, `linkedin`, `twitter`, `line`.
+
+Always there: `networks_list`, `accounts_list`, `login_start`, `login_status`, `login_submit`, `logout`, `policy_status`, `audit_log`.
+
+New app's tools not showing? Refresh your client's tool list.
 
 </details>
 
 ## Status
 
-Done: one binary, 8 networks, 20 tools, policy gate, encrypted storage, cloud mode. Next: live tests on every network ([checklist](docs/TESTING-M2.md)) and packaging.
+Done: one binary, 8 networks, 4 tools each, policy gate, encrypted storage, cloud mode. Next: live tests on every network ([checklist](docs/TESTING-M2.md)) and packaging.
 
 Docs: [SPEC](docs/SPEC.md) · [BUILDING](docs/BUILDING.md) · [REMOTE](docs/REMOTE.md) · [RELEASING](docs/RELEASING.md) · [TESTING](docs/TESTING-M2.md)
 

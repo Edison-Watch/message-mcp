@@ -46,13 +46,13 @@ func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallTo
 	switch {
 	case c.sess == nil && !step.CookiesParams.Hidden:
 		out["status"] = "waiting_for_user"
-		out["next"] = "Opening a browser window on " + ls.net.Name + "'s sign-in page. Call account_login_status in a few seconds."
+		out["next"] = "Opening a browser window on " + ls.net.Name + "'s sign-in page. Call login_status in a few seconds."
 	case c.submitted:
 		out["status"] = "processing"
-		out["next"] = "Signed in. Verifying the session; poll account_login_status."
+		out["next"] = "Signed in. Verifying the session; poll login_status."
 	case step.CookiesParams.Hidden:
 		out["status"] = "processing"
-		out["next"] = "Running a background browser check; poll account_login_status."
+		out["next"] = "Running a background browser check; poll login_status."
 	default:
 		out["status"] = "waiting_for_user"
 		out["browser_url"] = step.CookiesParams.URL
@@ -61,7 +61,7 @@ func (ls *loginSession) browserResult(step *bridgev2.LoginStep) (res *mcp.CallTo
 		}
 		out["next"] = "A browser window has opened on " + ls.net.Name + "'s own sign-in page. Ask the user to sign in there " +
 			"the way they normally do on that site. Do not ask for tokens or cookies. " +
-			"The window closes by itself when sign-in is done. Then call account_login_status."
+			"The window closes by itself when sign-in is done. Then call login_status."
 	}
 	res, err = jsonResult(out)
 	return res, true, err
