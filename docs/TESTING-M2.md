@@ -4,7 +4,7 @@ The sandbox this was built in can't reach most networks, so M2 was verified up t
 step of every network. Each network still needs a live test: link, read, send, react.
 
 Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `networks_list` and
-`account_login_start` for each network. Use test accounts where you can.
+`login_start` for each network. Use test accounts where you can.
 
 | Network | Login flow (default first) | What you'll be asked for | Verified here |
 |---|---|---|---|
@@ -25,20 +25,20 @@ Build (see BUILDING.md), add it to Claude Desktop, then ask Claude to run `netwo
 scripts/login-smoke.py ./message-mcp linkedin --persist --check-read
 ```
 
-The first run opens a one-use form in your regular browser. The form is served by message-mcp on 127.0.0.1. It signs in to LinkedIn separately from the website. Complete any verification there. Only an explicit `cookies` flow launches an isolated profile for LinkedIn. The script disables sending, waits for `accounts_list` to report `CONNECTED`, and checks that `messages_read` returns a message without printing the sender or body. An empty inbox can pass the connection check and time out on the read check. Run the same command again to test reconnecting with the saved login. If you have multiple accounts on a network, pass `--login-id` with the ID from `accounts_list`. The script uses `chats_list` with the network, login ID and `exclusive_only=true` to check the five most recently active chats with account-specific history. This excludes shared rooms before applying the limit because another account might have synced their messages. A pass verifies a stored read, not fresh history sync. Add `--relink` to start over or to explicitly select a different flow when you already have a saved login. The binary uses its normal local data directory, so the MCP client must use the same directory and encryption key. A hosted server uses separate storage.
+The first run opens a one-use form in your regular browser. The form is served by message-mcp on 127.0.0.1. It signs in to LinkedIn separately from the website. Complete any verification there. Only an explicit `cookies` flow launches an isolated profile for LinkedIn. The script disables sending, waits for `accounts_list` to report `CONNECTED`, and checks that `<network>_read` returns a message without printing the sender or body. An empty inbox can pass the connection check and time out on the read check. Run the same command again to test reconnecting with the saved login. If you have multiple accounts on a network, pass `--login-id` with the ID from `accounts_list`. The script uses `<network>_chats` with the login ID and `exclusive_only=true` to check the five most recently active chats with account-specific history. This excludes shared rooms before applying the limit because another account might have synced their messages. A pass verifies a stored read, not fresh history sync. Add `--relink` to start over or to explicitly select a different flow when you already have a saved login. The binary uses its normal local data directory, so the MCP client must use the same directory and encryption key. A hosted server uses separate storage.
 
 **Temporary tests.** Omit `--persist` to use a throwaway data directory. The `existing` flow requires a supported local browser and display. On a headless machine, use the default password flow and open the form link manually. To open the regular LinkedIn inbox, use `scripts/login-smoke.py ./message-mcp linkedin existing`. The tab stays open after Ctrl-C. This flow requires the local form for manual linking because the server does not inherit the regular browser's session. Keep credentials out of chat.
 
 **Separate sign-in window (local mode).** When message-mcp finds Chrome, Edge, Brave, Chromium, Arc or Vivaldi and a display, choosing LinkedIn’s `cookies` flow or linking X (and Slack in the slack build) opens a window on the network's own sign-in page with a fresh, throwaway profile. The user signs in as usual (password, Google or Apple, 2FA). Once signed in, message-mcp reads the session over the DevTools protocol, submits it, closes the window and deletes the profile; nobody copies cookies or headers. If the window fails or is closed, the manual form below is the fallback. Set `MESSAGE_MCP_BROWSER` to a browser binary to choose one, or to `off` to disable this. Without a browser, and in remote mode, LinkedIn defaults to the `password` flow. Other networks are unchanged.
 
-For cookie, PIN, password, or token steps, `account_login_status` returns a sign-in link (loopback locally, `<PUBLIC_URL>/login/...` when hosted). The user completes every remaining step of that login on the same page (password, 2FA method, code, captcha) while the agent polls `account_login_status`. The link lasts fifteen minutes; each submission gets a two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
+For cookie, PIN, password, or token steps, `login_status` returns a sign-in link (loopback locally, `<PUBLIC_URL>/login/...` when hosted). The user completes every remaining step of that login on the same page (password, 2FA method, code, captcha) while the agent polls `login_status`. The link lasts fifteen minutes; each submission gets a two-minute verification window. Start a new login to get a fresh link. X sign-in steps that require a scripted webview direct you to the cookies flow.
 
 For each network, check:
 
-1. `account_login_start` → finish the steps → `accounts_list` shows it `CONNECTED`.
-2. Someone messages you → `chats_list` shows the chat with the right `network` → `messages_read` shows it.
-3. `messages_reply` and `messages_react` arrive on the other side.
-4. `media_send` an image; send yourself an image and `media_download` it.
+1. `login_start` → finish the steps → `accounts_list` shows it `CONNECTED`.
+2. Someone messages you → `<network>_chats` shows the chat → `<network>_read` shows it.
+3. A `<network>_send` with `reply_to` and a `<network>_react` arrive on the other side.
+4. `<network>_send` an image; send yourself an image and fetch it with `<network>_read(media_message_id)`.
 5. Restart the client: the account reconnects without logging in again.
 
 Report anything odd with the tail of `message-mcp.log` from the data directory.

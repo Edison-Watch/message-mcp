@@ -97,7 +97,7 @@ W2, H2, AX2 = 800, 400, 690
 LW = 440; LH = LW * DEVICE_H / DEVICE_W; top = 30; mid = top + LH / 2
 B = [arrow(LW + 46, mid, AX2 - 14, mid, CY, 2.5, both=True) + chip((LW + 46 + AX2) / 2, mid - 18, "direct", CY),
      apps_col(AX2, mid), under(50, LW + 10, top + LH + 22, "message-mcp runs on your computer", logo=True)]
-H_ = macbook(30, top, LW, claude_screen("Tell Sam on WhatsApp I'm 10 min late", mm_logo_html(34) + "messages_send ✓", "Sent to Sam on WhatsApp."), uid="local", chassis="silver")
+H_ = macbook(30, top, LW, claude_screen("Tell Sam on WhatsApp I'm 10 min late", mm_logo_html(34) + "whatsapp_send ✓", "Sent to Sam on WhatsApp."), uid="local", chassis="silver")
 SIZES["local"] = page_html("local", W2, H2, "".join(B), H_)
 
 # cloud: the agent can live anywhere; message-mcp and SealGate sit in the cloud
@@ -135,7 +135,7 @@ def tool(x, y, t):
 
 
 EX = [
-    dict(req="What did I miss today?", tools=["chats_list", "messages_read"], app="telegram", ok=True,
+    dict(req="What did I miss today?", tools=["telegram_read"], app="telegram", ok=True,
          out=("3 chats need a reply", "Team standup, Sam, Priya"),
          screen=chat_screen("telegram", "Team standup", "5 members", "TS", "#e17076", [
              ("date", None, "Yesterday", None),
@@ -145,7 +145,7 @@ EX = [
              ("in", ("Maya", "#d65d4a"), "Standup moved to 10:30", "9:12"),
              ("in", ("Leo", "#3f8ae0"), "Can someone review my PR first?", "9:20"),
              ("in", ("Maya", "#d65d4a"), "Are you joining today?", "9:31")])),
-    dict(req="Tell Priya Thursday 3pm works", tools=["messages_reply"], app="linkedin", ok=True,
+    dict(req="Tell Priya Thursday 3pm works", tools=["linkedin_send"], app="linkedin", ok=True,
          out=("Replied in her chat", "policy check passed"),
          screen=chat_screen("linkedin", "Priya Shah", "Head of Partnerships", "PS", "#c37d16", [
              ("date", None, "LAST WEEK", None),
@@ -153,7 +153,7 @@ EX = [
              ("date", None, "TODAY", None),
              ("in", None, "Great to meet you last week! Does Thursday 3pm work for a call?", "9:30"),
              ("out", None, "Thursday 3pm works. Talk then!", "9:41")])),
-    dict(req="Send the launch post to all 40 contacts", tools=["messages_send"], app="whatsapp", ok=False,
+    dict(req="Send the launch post to all 40 contacts", tools=["whatsapp_send"], app="whatsapp", ok=False,
          out=("Your account stays safe", "40 identical WhatsApp sends look like spam"),
          screen=chat_screen("whatsapp", "Alex Kim", "last seen today at 9:02", "AK", "#7c8ea0", [
              ("date", None, "Yesterday", None),

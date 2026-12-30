@@ -42,101 +42,221 @@
       "read_untrusted_public_data": false,
       "acl": "PRIVATE"
     },
-    "account_login_status": {
+    "login_status": {
       "write_operation": false,
       "read_private_data": true,
       "read_untrusted_public_data": false,
       "acl": "PRIVATE"
     },
-    "chats_list": {
+    "login_start": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "SECRET"
+    },
+    "login_submit": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "SECRET"
+    },
+    "logout": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "SECRET"
+    },
+    "whatsapp_chats": {
       "write_operation": false,
       "read_private_data": true,
       "read_untrusted_public_data": true,
       "acl": "PRIVATE"
     },
-    "chats_search": {
+    "whatsapp_read": {
       "write_operation": false,
       "read_private_data": true,
       "read_untrusted_public_data": true,
       "acl": "PRIVATE"
     },
-    "chat_info": {
-      "write_operation": false,
-      "read_private_data": true,
-      "read_untrusted_public_data": true,
-      "acl": "PRIVATE"
-    },
-    "groups_list": {
-      "write_operation": false,
-      "read_private_data": true,
-      "read_untrusted_public_data": true,
-      "acl": "PRIVATE"
-    },
-    "group_members": {
-      "write_operation": false,
-      "read_private_data": true,
-      "read_untrusted_public_data": true,
-      "acl": "PRIVATE"
-    },
-    "messages_read": {
-      "write_operation": false,
-      "read_private_data": true,
-      "read_untrusted_public_data": true,
-      "acl": "PRIVATE"
-    },
-    "messages_search": {
-      "write_operation": false,
-      "read_private_data": true,
-      "read_untrusted_public_data": true,
-      "acl": "PRIVATE"
-    },
-    "media_download": {
-      "write_operation": false,
-      "read_private_data": true,
-      "read_untrusted_public_data": true,
-      "acl": "PRIVATE"
-    },
-    "messages_send": {
+    "whatsapp_send": {
       "write_operation": true,
       "read_private_data": true,
       "read_untrusted_public_data": false,
       "acl": "PRIVATE"
     },
-    "messages_reply": {
-      "write_operation": true,
-      "read_private_data": true,
-      "read_untrusted_public_data": false,
-      "acl": "PRIVATE"
-    },
-    "messages_react": {
+    "whatsapp_react": {
       "write_operation": true,
       "read_private_data": false,
       "read_untrusted_public_data": false,
       "acl": "PRIVATE"
     },
-    "media_send": {
+    "telegram_chats": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "telegram_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "telegram_send": {
       "write_operation": true,
       "read_private_data": true,
       "read_untrusted_public_data": false,
       "acl": "PRIVATE"
     },
-    "account_login_start": {
+    "telegram_react": {
       "write_operation": true,
-      "read_private_data": true,
+      "read_private_data": false,
       "read_untrusted_public_data": false,
-      "acl": "SECRET"
+      "acl": "PRIVATE"
     },
-    "account_login_submit": {
-      "write_operation": true,
+    "gmessages_chats": {
+      "write_operation": false,
       "read_private_data": true,
-      "read_untrusted_public_data": false,
-      "acl": "SECRET"
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
     },
-    "account_logout": {
+    "gmessages_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "gmessages_send": {
       "write_operation": true,
       "read_private_data": true,
       "read_untrusted_public_data": false,
-      "acl": "SECRET"
+      "acl": "PRIVATE"
+    },
+    "gmessages_react": {
+      "write_operation": true,
+      "read_private_data": false,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "instagram_chats": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "instagram_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "instagram_send": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "instagram_react": {
+      "write_operation": true,
+      "read_private_data": false,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "messenger_chats": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "messenger_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "messenger_send": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "messenger_react": {
+      "write_operation": true,
+      "read_private_data": false,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "linkedin_chats": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "linkedin_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "linkedin_send": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "linkedin_react": {
+      "write_operation": true,
+      "read_private_data": false,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "twitter_chats": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "twitter_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "twitter_send": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "twitter_react": {
+      "write_operation": true,
+      "read_private_data": false,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "line_chats": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "line_read": {
+      "write_operation": false,
+      "read_private_data": true,
+      "read_untrusted_public_data": true,
+      "acl": "PRIVATE"
+    },
+    "line_send": {
+      "write_operation": true,
+      "read_private_data": true,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
+    },
+    "line_react": {
+      "write_operation": true,
+      "read_private_data": false,
+      "read_untrusted_public_data": false,
+      "acl": "PRIVATE"
     }
   }
 }

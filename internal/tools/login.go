@@ -60,6 +60,8 @@ type loginSession struct {
 	tabBrowser string
 	inboxURL   string
 	tabOpenErr error
+	// onComplete, when set, runs once the account is linked.
+	onComplete func()
 }
 
 func (ls *loginSession) currentStep() *bridgev2.LoginStep {
@@ -75,7 +77,7 @@ func (ls *loginSession) stop() {
 	ls.proc.Cancel()
 }
 
-var errStepChanged = errors.New("login step changed; check account_login_status")
+var errStepChanged = errors.New("login step changed; check login_status")
 
 // transition publishes a connector result before another caller can act on it.
 // Status reads use mu separately, so waiting for the network never blocks polling.
@@ -99,6 +101,9 @@ func (ls *loginSession) transition(expected *bridgev2.LoginStep, call func() (*b
 	}
 	ls.step, ls.err, ls.nonce = next, err, rand.Text()
 	ls.mu.Unlock()
+	if err == nil && next != nil && next.Type == bridgev2.LoginStepTypeComplete && ls.onComplete != nil {
+		ls.onComplete()
+	}
 	if err == nil && next != nil && next.Type == bridgev2.LoginStepTypeDisplayAndWait {
 		waitCtx, stopWait := context.WithCancelCause(ls.ctx)
 		done := make(chan struct{})
@@ -188,10 +193,10 @@ func (ls *loginSession) submit(values map[string]string) error {
 		return errors.New("no login in progress")
 	}
 	if needsLocalForm(step) {
-		return errors.New("the user enters these on the sign-in page; call account_login_status for the link")
+		return errors.New("the user enters these on the sign-in page; call login_status for the link")
 	}
 	if step.Type != bridgev2.LoginStepTypeUserInput {
-		return fmt.Errorf("current step %q does not take input; call account_login_status", step.Type)
+		return fmt.Errorf("current step %q does not take input; call login_status", step.Type)
 	}
 	err := ls.transition(step, func() (*bridgev2.LoginStep, error) {
 		p, ok := ls.proc.(bridgev2.LoginProcessUserInput)
@@ -225,7 +230,7 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 	if err != nil {
 		out["status"] = "failed"
 		out["error"] = err.Error()
-		out["next"] = "Tell the user why, then start again with account_login_start if they want to retry."
+		out["next"] = "Tell the user why, then start again with login_start if they want to retry."
 		return out
 	}
 	if step == nil {
@@ -235,7 +240,7 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 	out["step"] = string(step.Type)
 	if needsLocalForm(step) {
 		out["status"] = "waiting_for_user"
-		out["next"] = "Give the user login_url. They sign in on that page in their browser; you never see what they enter. Then poll account_login_status."
+		out["next"] = "Give the user login_url. They sign in on that page in their browser; you never see what they enter. Then poll login_status."
 		return out
 	}
 	if instr := fmt.Sprint(step.Instructions); instr != "" {
@@ -263,9 +268,9 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 			fields = append(fields, field)
 		}
 		out["fields"] = fields
-		out["next"] = "ask the user for these values, then call account_login_submit with values keyed by field id"
+		out["next"] = "ask the user for these values, then call login_submit with values keyed by field id"
 		if hasOptions {
-			out["next"] = "ask the user for these values (for a field with options, let them pick one and submit its value exactly), then call account_login_submit with values keyed by field id"
+			out["next"] = "ask the user for these values (for a field with options, let them pick one and submit its value exactly), then call login_submit with values keyed by field id"
 		}
 	case bridgev2.LoginStepTypeDisplayAndWait:
 		out["status"] = "waiting_for_user"
@@ -274,16 +279,17 @@ func describeStep(netID string, step *bridgev2.LoginStep, err error) map[string]
 		switch p.Type {
 		case bridgev2.LoginDisplayTypeQR:
 			out["qr_data"] = p.Data
-			out["next"] = "show the QR image to the user to scan with the app on their phone, then call account_login_status"
+			out["next"] = "show the QR image to the user to scan with the app on their phone, then call login_status"
 		case bridgev2.LoginDisplayTypeCode:
 			out["code"] = p.Data
-			out["next"] = "show the code to the user to enter in the app on their phone, then call account_login_status"
+			out["next"] = "show the code to the user to enter in the app on their phone, then call login_status"
 		default:
 			out["display"] = p.Data
-			out["next"] = "show this to the user, then call account_login_status"
+			out["next"] = "show this to the user, then call login_status"
 		}
 	case bridgev2.LoginStepTypeComplete:
 		out["status"] = "complete"
+		out["next"] = fmt.Sprintf("Linked. Use %[1]s_chats, %[1]s_read, %[1]s_send and %[1]s_react. If you don't see them, refresh your tool list.", netID)
 		if step.CompleteParams != nil {
 			out["login_id"] = string(step.CompleteParams.UserLoginID)
 			if ul := step.CompleteParams.UserLogin; ul != nil {

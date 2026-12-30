@@ -91,12 +91,13 @@ func startTenant(ctx context.Context, dir string, o tenantOpts, log zerolog.Logg
 	exportDir := filepath.Join(dir, "exports")
 	go retentionLoop(ctx, nets, exportDir, log)
 
-	s := server.NewMCPServer("message-mcp", version, server.WithToolCapabilities(false))
 	t := tools.New(nets, gate, exportDir)
 	if o.forms != nil {
 		t.SetRemote(o.forms) // before Register: tool descriptions differ in remote mode
 	}
+	s := server.NewMCPServer("message-mcp", version, t.ServerOptions()...)
 	t.Register(s)
+	go t.WatchAccounts(ctx)
 	log.Info().Int("networks", len(nets)).Msg("Accounts opened")
 	return &tenant{server: s, nets: nets, stop: stop}, nil
 }

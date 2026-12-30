@@ -37,6 +37,7 @@ type harness struct {
 	t     *testing.T
 	ctx   context.Context
 	mcp   *client.Client
+	tools *tools.Tools
 	fakes map[string]*fakenet.Connector
 	nets  map[string]*tools.Net
 	dir   string
@@ -75,12 +76,13 @@ func setupMode(t *testing.T, gateCfg policy.Config, remoteMode bool) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := server.NewMCPServer("test", "0", server.WithToolCapabilities(false))
 	tl := tools.New(nets, gate, filepath.Join(dir, "exports"))
 	if remoteMode {
 		tl.SetRemote(remote.NewForms("https://mcp.example.test"))
 	}
+	s := server.NewMCPServer("test", "0", tl.ServerOptions()...)
 	tl.Register(s)
+	h.tools = tl
 	c, err := client.NewInProcessClient(s)
 	if err != nil {
 		t.Fatal(err)
@@ -150,11 +152,11 @@ func eventually(t *testing.T, what string, fn func() bool) {
 
 func (h *harness) link(network, user string) *bridgev2.UserLogin {
 	h.t.Helper()
-	step := decode[map[string]any](h.t, h.ok("account_login_start", map[string]any{"network": network}))
+	step := decode[map[string]any](h.t, h.ok("login_start", map[string]any{"network": network}))
 	if step["status"] != "needs_input" {
 		h.t.Fatalf("login start: %v", step)
 	}
-	done := decode[map[string]any](h.t, h.ok("account_login_submit", map[string]any{"values": map[string]any{"username": user}}))
+	done := decode[map[string]any](h.t, h.ok("login_submit", map[string]any{"values": map[string]any{"username": user}}))
 	if done["status"] != "complete" {
 		h.t.Fatalf("login submit: %v", done)
 	}
@@ -170,15 +172,14 @@ type chat struct {
 }
 
 func (h *harness) chats() []chat {
-	text, _ := h.call("chats_list", map[string]any{})
-	if !strings.HasPrefix(text, "[") {
-		return nil
-	}
-	var raw []map[string]string
-	_ = json.Unmarshal([]byte(text), &raw)
 	var out []chat
-	for _, r := range raw {
-		out = append(out, chat{r["chat_id"], r["network"], r["name"], r["type"]})
+	for network := range h.nets {
+		text, _ := h.call(network+"_chats", map[string]any{})
+		var raw []map[string]string
+		_ = json.Unmarshal([]byte(text), &raw)
+		for _, r := range raw {
+			out = append(out, chat{r["chat_id"], r["network"], r["name"], r["type"]})
+		}
 	}
 	return out
 }
@@ -225,7 +226,7 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	// Read routes to the right network and names the sender.
 	var msgs []map[string]any
 	eventually(t, "message on alpha", func() bool {
-		text, _ := h.call("messages_read", map[string]any{"chat_id": ca.ID})
+		text, _ := h.call("alpha_read", map[string]any{"chat_id": ca.ID})
 		if !strings.HasPrefix(text, "[") {
 			return false
 		}
@@ -237,15 +238,18 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	}
 	incoming := msgs[0]["message_id"].(string)
 
-	// Search spans networks.
-	hits := decode[[]map[string]any](t, h.ok("messages_search", map[string]any{"query": "HELLO"}))
+	// Search covers the named network only.
+	if text := h.ok("beta_read", map[string]any{"query": "HELLO"}); text != "No messages match." {
+		t.Fatalf("beta search found alpha's message: %s", text)
+	}
+	hits := decode[[]map[string]any](t, h.ok("alpha_read", map[string]any{"query": "HELLO"}))
 	if len(hits) != 1 || hits[0]["network"] != "alpha" {
 		t.Fatalf("search: %v", hits)
 	}
 
 	// Reply and react arrive at the network with the right targets.
-	h.ok("messages_reply", map[string]any{"message_id": incoming, "text": "hi back"})
-	h.ok("messages_react", map[string]any{"message_id": incoming, "emoji": "👍"})
+	h.ok("alpha_send", map[string]any{"chat_id": ca.ID, "reply_to": incoming, "text": "hi back"})
+	h.ok("alpha_react", map[string]any{"message_id": incoming, "emoji": "👍"})
 	sent := h.fakes["alpha"].Sent()
 	if len(sent) != 2 || sent[0].Text != "hi back" || !strings.HasPrefix(sent[0].ReplyTo, "in-") ||
 		sent[1].Reaction != "👍" || sent[1].Target != sent[0].ReplyTo {
@@ -254,7 +258,7 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	if len(h.fakes["beta"].Sent()) != 0 {
 		t.Fatal("beta received alpha's messages")
 	}
-	readBack := decode[[]map[string]any](t, h.ok("messages_read", map[string]any{"chat_id": ca.ID}))
+	readBack := decode[[]map[string]any](t, h.ok("alpha_read", map[string]any{"chat_id": ca.ID}))
 	if len(readBack) != 2 || readBack[1]["from"] != "me (via agent)" || readBack[0]["reactions"] == nil {
 		t.Fatalf("read back after reply/react: %v", readBack)
 	}
@@ -262,7 +266,7 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	// Media in: download the image received on beta, bytes intact.
 	var imgMsg string
 	eventually(t, "image on beta", func() bool {
-		text, _ := h.call("messages_read", map[string]any{"chat_id": cb.ID})
+		text, _ := h.call("beta_read", map[string]any{"chat_id": cb.ID})
 		if !strings.HasPrefix(text, "[") {
 			return false
 		}
@@ -273,7 +277,7 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 		}
 		return false
 	})
-	dl := decode[map[string]any](t, h.ok("media_download", map[string]any{"message_id": imgMsg}))
+	dl := decode[map[string]any](t, h.ok("beta_read", map[string]any{"media_message_id": imgMsg}))
 	if got, _ := os.ReadFile(dl["path"].(string)); !bytes.Equal(got, photo) {
 		t.Fatalf("downloaded media differs: %q", got)
 	}
@@ -281,7 +285,7 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	// Media out: a local file reaches the network intact.
 	doc := filepath.Join(h.dir, "notes.txt")
 	_ = os.WriteFile(doc, []byte("meeting notes"), 0o600)
-	h.ok("media_send", map[string]any{"chat_id": cb.ID, "file_path": doc, "caption": "here you go"})
+	h.ok("beta_send", map[string]any{"chat_id": cb.ID, "file_path": doc, "text": "here you go"})
 	bs := h.fakes["beta"].Sent()
 	if len(bs) != 1 || string(bs[0].Media) != "meeting notes" || bs[0].FileName != "notes.txt" {
 		t.Fatalf("beta received: %+v", bs)
@@ -290,25 +294,25 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	// Reply-first: a chat with only our own message can't be messaged by the agent.
 	h.fakes["alpha"].Receive(alpha, "c3", "me-alpha", "", "note to self", nil, true)
 	c3 := h.chatOn("alpha", "Chat c3")
-	info := decode[map[string]any](t, h.ok("chat_info", map[string]any{"chat_id": c3.ID}))
+	info := decode[map[string]any](t, h.ok("alpha_chats", map[string]any{"chat_id": c3.ID}))
 	if info["agent_can_reply"] != false {
-		t.Fatalf("chat_info for own-only chat: %v", info)
+		t.Fatalf("chat details for own-only chat: %v", info)
 	}
-	text, isErr := h.call("messages_send", map[string]any{"chat_id": c3.ID, "text": "cold open"})
+	text, isErr := h.call("alpha_send", map[string]any{"chat_id": c3.ID, "text": "cold open"})
 	if !isErr || !strings.Contains(text, "reply_first") {
 		t.Fatalf("want reply_first block, got %v %s", isErr, text)
 	}
 
 	// Rate cap: new accounts get 10/hour; 2 alpha sends so far.
 	for i := 0; i < 8; i++ {
-		h.ok("messages_send", map[string]any{"chat_id": ca.ID, "text": "update " + strings.Repeat("x", i+1)})
+		h.ok("alpha_send", map[string]any{"chat_id": ca.ID, "text": "update " + strings.Repeat("x", i+1)})
 	}
-	text, isErr = h.call("messages_send", map[string]any{"chat_id": ca.ID, "text": "one too many"})
+	text, isErr = h.call("alpha_send", map[string]any{"chat_id": ca.ID, "text": "one too many"})
 	if !isErr || !strings.Contains(text, "rate_cap_hour") {
 		t.Fatalf("want hour cap, got %v %s", isErr, text)
 	}
 	// Caps are per account: beta still has budget.
-	h.ok("messages_send", map[string]any{"chat_id": cb.ID, "text": "beta is fine"})
+	h.ok("beta_send", map[string]any{"chat_id": cb.ID, "text": "beta is fine"})
 
 	// The audit log saw all of it.
 	audit := decode[[]map[string]any](t, h.ok("audit_log", map[string]any{"limit": 50}))
@@ -321,7 +325,7 @@ func TestEndToEndAcrossTwoNetworks(t *testing.T) {
 	}
 
 	// Logout removes just that account.
-	h.ok("account_logout", map[string]any{"network": "alpha", "login_id": "me-alpha"})
+	h.ok("logout", map[string]any{"network": "alpha", "login_id": "me-alpha"})
 	accts := decode[[]map[string]string](t, h.ok("accounts_list", nil))
 	if len(accts) != 1 || accts[0]["network"] != "beta" {
 		t.Fatalf("after logout: %v", accts)
@@ -337,7 +341,7 @@ func TestKillSwitchBlocksEverySendType(t *testing.T) {
 	c := h.chatOn("alpha", "Chat c1")
 	var mid string
 	eventually(t, "message", func() bool {
-		text, _ := h.call("messages_read", map[string]any{"chat_id": c.ID})
+		text, _ := h.call("alpha_read", map[string]any{"chat_id": c.ID})
 		if strings.HasPrefix(text, "[") {
 			mid = decode[[]map[string]any](t, text)[0]["message_id"].(string)
 			return true
@@ -346,15 +350,22 @@ func TestKillSwitchBlocksEverySendType(t *testing.T) {
 	})
 	doc := filepath.Join(h.dir, "f.txt")
 	_ = os.WriteFile(doc, []byte("x"), 0o600)
-	for name, args := range map[string]map[string]any{
-		"messages_send":  {"chat_id": c.ID, "text": "x"},
-		"messages_reply": {"message_id": mid, "text": "x"},
-		"messages_react": {"message_id": mid, "emoji": "👍"},
-		"media_send":     {"chat_id": c.ID, "file_path": doc},
+	for _, tc := range []struct {
+		tool, kind string
+		args       map[string]any
+	}{
+		{"alpha_send", "text", map[string]any{"chat_id": c.ID, "text": "x"}},
+		{"alpha_send", "reply", map[string]any{"chat_id": c.ID, "reply_to": mid, "text": "x"}},
+		{"alpha_react", "react", map[string]any{"message_id": mid, "emoji": "👍"}},
+		{"alpha_send", "media", map[string]any{"chat_id": c.ID, "file_path": doc}},
 	} {
-		text, isErr := h.call(name, args)
+		text, isErr := h.call(tc.tool, tc.args)
 		if !isErr || !strings.Contains(text, "kill_switch") {
-			t.Errorf("%s: want kill_switch block, got %v %s", name, isErr, text)
+			t.Errorf("%s %s: want kill_switch block, got %v %s", tc.tool, tc.kind, isErr, text)
+		}
+		e := decode[[]map[string]any](t, h.ok("audit_log", map[string]any{"limit": 1}))[0]
+		if e["tool"] != tc.tool || e["kind"] != tc.kind || e["network"] != "alpha" || e["outcome"] != "blocked" || e["reason"] == nil {
+			t.Errorf("%s %s: audit entry %v", tc.tool, tc.kind, e)
 		}
 	}
 	if s := h.fakes["alpha"].Sent(); len(s) != 0 {
@@ -364,17 +375,25 @@ func TestKillSwitchBlocksEverySendType(t *testing.T) {
 
 func TestUnknownIDsAreRejectedCleanly(t *testing.T) {
 	h := setup(t, policy.DefaultConfig())
-	for name, args := range map[string]map[string]any{
-		"messages_read":       {"chat_id": "!nope:alpha.mcp.local"},
-		"messages_send":       {"chat_id": "!nope:alpha.mcp.local", "text": "x"},
-		"messages_reply":      {"message_id": "$nope:alpha.mcp.local", "text": "x"},
-		"media_download":      {"message_id": "$nope:alpha.mcp.local"},
-		"chat_info":           {"chat_id": "!nope:alpha.mcp.local"},
-		"account_login_start": {"network": "nope"},
+	h.link("alpha", "me")
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"alpha_read", map[string]any{"chat_id": "!nope:alpha.mcp.local"}},
+		{"alpha_read", map[string]any{"chat_id": "!nope:alpha.mcp.local", "query": "x"}},
+		{"alpha_read", map[string]any{"media_message_id": "$nope:alpha.mcp.local"}},
+		{"alpha_read", map[string]any{"chat_id": "garbage"}},
+		{"alpha_read", map[string]any{"chat_id": "!x:elsewhere.example"}},
+		{"alpha_send", map[string]any{"chat_id": "!nope:alpha.mcp.local", "text": "x"}},
+		{"alpha_react", map[string]any{"message_id": "$nope:alpha.mcp.local", "emoji": "👍"}},
+		{"alpha_chats", map[string]any{"chat_id": "!nope:alpha.mcp.local"}},
+		{"alpha_chats", map[string]any{"login_id": "nope"}},
+		{"login_start", map[string]any{"network": "nope"}},
 	} {
-		text, isErr := h.call(name, args)
+		text, isErr := h.call(tc.tool, tc.args)
 		if !isErr || !strings.Contains(text, "unknown") {
-			t.Errorf("%s: want a clean 'unknown' error, got %v %q", name, isErr, text)
+			t.Errorf("%s %v: want a clean 'unknown' error, got %v %q", tc.tool, tc.args, isErr, text)
 		}
 	}
 }
@@ -387,14 +406,14 @@ func TestConcurrentSendsCannotBeatTheRateCap(t *testing.T) {
 	h.fakes["alpha"].Receive(alpha, "c1", "friend", "Friend", "hi", nil, false)
 	c := h.chatOn("alpha", "Chat c1")
 	eventually(t, "inbound message", func() bool {
-		text, _ := h.call("messages_read", map[string]any{"chat_id": c.ID})
+		text, _ := h.call("alpha_read", map[string]any{"chat_id": c.ID})
 		return strings.HasPrefix(text, "[")
 	})
 	const attempts = 20
 	results := make(chan bool, attempts)
 	for i := 0; i < attempts; i++ {
 		go func(i int) {
-			_, isErr := h.call("messages_send", map[string]any{"chat_id": c.ID, "text": "parallel " + strings.Repeat("y", i+1)})
+			_, isErr := h.call("alpha_send", map[string]any{"chat_id": c.ID, "text": "parallel " + strings.Repeat("y", i+1)})
 			results <- !isErr
 		}(i)
 	}
@@ -419,7 +438,7 @@ func TestRemoteModeMediaTravelsAsContent(t *testing.T) {
 	c := h.chatOn("alpha", "Chat c1")
 	var mid string
 	eventually(t, "image", func() bool {
-		text, _ := h.call("messages_read", map[string]any{"chat_id": c.ID})
+		text, _ := h.call("alpha_read", map[string]any{"chat_id": c.ID})
 		if !strings.HasPrefix(text, "[") {
 			return false
 		}
@@ -433,11 +452,11 @@ func TestRemoteModeMediaTravelsAsContent(t *testing.T) {
 
 	// Download: the image comes back inline, not as a server path.
 	req := mcp.CallToolRequest{}
-	req.Params.Name = "media_download"
-	req.Params.Arguments = map[string]any{"message_id": mid}
+	req.Params.Name = "alpha_read"
+	req.Params.Arguments = map[string]any{"media_message_id": mid}
 	res, err := h.mcp.CallTool(h.ctx, req)
 	if err != nil || res.IsError {
-		t.Fatalf("media_download: %v %v", err, res)
+		t.Fatalf("media download: %v %v", err, res)
 	}
 	img, ok := res.Content[1].(mcp.ImageContent)
 	if !ok {
@@ -451,11 +470,11 @@ func TestRemoteModeMediaTravelsAsContent(t *testing.T) {
 	}
 
 	// Upload: bytes in, file reaches the network; server paths are refused.
-	text, isErr := h.call("media_send", map[string]any{"chat_id": c.ID, "file_path": "/etc/hostname"})
+	text, isErr := h.call("alpha_send", map[string]any{"chat_id": c.ID, "file_path": "/etc/hostname"})
 	if !isErr || !strings.Contains(text, "file_base64") {
 		t.Fatalf("remote mode read a server path: %v %s", isErr, text)
 	}
-	h.ok("media_send", map[string]any{"chat_id": c.ID, "file_name": "notes.txt",
+	h.ok("alpha_send", map[string]any{"chat_id": c.ID, "file_name": "notes.txt",
 		"file_base64": base64.StdEncoding.EncodeToString([]byte("remote notes"))})
 	sent := h.fakes["alpha"].Sent()
 	if len(sent) != 1 || string(sent[0].Media) != "remote notes" || sent[0].FileName != "notes.txt" {
@@ -468,13 +487,11 @@ func TestRemoteModeMediaTravelsAsContent(t *testing.T) {
 // stale one is a review that no longer applies.
 func TestSealGateCatalogMatchesRemoteTools(t *testing.T) {
 	h := setupMode(t, policy.DefaultConfig(), true)
-	res, err := h.mcp.ListTools(h.ctx, mcp.ListToolsRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var served []string
-	for _, tl := range res.Tools {
-		served = append(served, tl.Name)
+	served := h.listed() // nothing linked: the shared tools
+	for _, def := range networks.All() {
+		for _, verb := range tools.Verbs {
+			served = append(served, def.ID+"_"+verb)
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "sealgate", "catalog-entry.json"))
 	if err != nil {
@@ -513,18 +530,17 @@ func TestChatsListForLogin(t *testing.T) {
 	second := h.chatOn("alpha", "Chat two")
 	for login, want := range map[string]string{"first": first.ID, "second": second.ID} {
 		for _, limit := range []int{1, 5} {
-			rows := decode[[]map[string]string](t, h.ok("chats_list", map[string]any{
-				"network": "alpha", "login_id": login, "limit": limit,
+			rows := decode[[]map[string]string](t, h.ok("alpha_chats", map[string]any{
+				"login_id": login, "limit": limit,
 			}))
 			if len(rows) != 1 || rows[0]["chat_id"] != want || rows[0]["login_id"] != login || rows[0]["login_scope"] != "exclusive" {
 				t.Fatalf("wrong account for %s: %+v", login, rows)
 			}
 		}
 	}
-	for _, network := range []string{"", "beta", "unknown"} {
-		if _, failed := h.call("chats_list", map[string]any{"network": network, "login_id": "first"}); !failed {
-			t.Errorf("accepted login on %q", network)
-		}
+	h.link("beta", "other")
+	if text, failed := h.call("beta_chats", map[string]any{"login_id": "first"}); !failed || !strings.Contains(text, "unknown login_id on beta") {
+		t.Errorf("accepted alpha's login on beta: %s", text)
 	}
 	if len(h.chats()) != 2 {
 		t.Fatal("unfiltered list must still include both accounts")
@@ -544,16 +560,16 @@ func TestSharedHistoryRequiresMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.MarkInPortal(h.ctx, p)
-	args := map[string]any{"network": "alpha", "login_id": "first"}
-	rows := decode[[]map[string]string](t, h.ok("chats_list", args))
+	args := map[string]any{"login_id": "first"}
+	rows := decode[[]map[string]string](t, h.ok("alpha_chats", args))
 	if len(rows) != 1 || rows[0]["login_scope"] != "shared" || rows[0]["chat_id"] != p.MXID.String() {
 		t.Fatalf("unexpected shared room: %+v", rows)
 	}
 	args["login_id"] = "second"
-	if !strings.HasPrefix(h.ok("chats_list", args), "No chats yet.") {
+	if !strings.HasPrefix(h.ok("alpha_chats", args), "No chats yet.") {
 		t.Fatal("shared room visible to non-member")
 	}
-	if _, failed := h.call("chats_list", map[string]any{"exclusive_only": true}); !failed {
+	if _, failed := h.call("alpha_chats", map[string]any{"exclusive_only": true}); !failed {
 		t.Fatal("accepted exclusive_only without a login")
 	}
 	// The newest room is shared. Filtering after limit=1 would return nothing.
@@ -567,12 +583,12 @@ func TestSharedHistoryRequiresMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	args["login_id"], args["limit"] = "first", 1
-	rows = decode[[]map[string]string](t, h.ok("chats_list", args))
+	rows = decode[[]map[string]string](t, h.ok("alpha_chats", args))
 	if len(rows) != 1 || rows[0]["chat_id"] != p.MXID.String() {
 		t.Fatal("expected the shared room first")
 	}
 	args["exclusive_only"] = true
-	rows = decode[[]map[string]string](t, h.ok("chats_list", args))
+	rows = decode[[]map[string]string](t, h.ok("alpha_chats", args))
 	if len(rows) != 1 || rows[0]["chat_id"] != older.ID || rows[0]["login_scope"] != "exclusive" {
 		t.Fatalf("shared room hid older account history: %+v", rows)
 	}
@@ -585,7 +601,7 @@ func TestReadOneAfterReactions(t *testing.T) {
 	chat := h.chatOn("alpha", "Chat one")
 	args := map[string]any{"chat_id": chat.ID, "limit": 1}
 	eventually(t, "message stored", func() bool {
-		return strings.Contains(h.ok("messages_read", args), "hello")
+		return strings.Contains(h.ok("alpha_read", args), "hello")
 	})
 	for _, eid := range []id.EventID{"$r1", "$r2", "$r3"} {
 		err := h.nets["alpha"].MC.Store.PutEvent(h.ctx, &event.Event{
@@ -597,7 +613,7 @@ func TestReadOneAfterReactions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !strings.Contains(h.ok("messages_read", args), "hello") {
+	if !strings.Contains(h.ok("alpha_read", args), "hello") {
 		t.Fatal("reactions hid the newest message")
 	}
 }

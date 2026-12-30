@@ -44,7 +44,7 @@ func send(t *testing.T, g *Gate, r Request) Decision {
 }
 
 func req(chat, text string, inbound time.Time) Request {
-	return Request{Tool: "messages_send", Account: "acct", ChatID: chat, Text: text, LastInbound: inbound}
+	return Request{Tool: "whatsapp_send", Network: "whatsapp", Kind: KindText, Account: "acct", ChatID: chat, Text: text, LastInbound: inbound}
 }
 
 func TestKillSwitch(t *testing.T) {
@@ -125,9 +125,18 @@ func TestNoBroadcast(t *testing.T) {
 	}
 	// Reactions are exempt.
 	r := req("c9", "👍", in)
-	r.IsReaction = true
+	r.Tool, r.Kind = "whatsapp_react", KindReact
 	if d := send(t, g, r); !d.Allowed {
 		t.Fatalf("reaction: want allowed, got %+v", d)
+	}
+	// Past reactions don't count towards a text's broadcast either.
+	for i := range cfg.BroadcastChats {
+		r := req(fmt.Sprintf("r%d", i), "ok", in)
+		r.Tool, r.Kind = "whatsapp_react", KindReact
+		send(t, g, r)
+	}
+	if d := send(t, g, req("c9", "ok", in)); !d.Allowed {
+		t.Fatalf("text after same-text reactions: want allowed, got %+v", d)
 	}
 	// After the window, the text can go out again.
 	*now = now.Add(11 * time.Minute)
@@ -146,11 +155,51 @@ func TestAuditAndStatus(t *testing.T) {
 	if err != nil || len(log) != 2 {
 		t.Fatalf("audit: %v %+v", err, log)
 	}
-	if log[0].Outcome != "blocked" || log[0].Rule != RuleReplyFirst || log[1].Outcome != "sent" {
+	if log[0].Outcome != "blocked" || log[0].Rule != RuleReplyFirst || log[1].Outcome != "sent" ||
+		log[0].Network != "whatsapp" || log[0].Kind != KindText || log[0].Tool != "whatsapp_send" {
 		t.Fatalf("unexpected audit order/content: %+v", log)
 	}
 	st, err := g.Status(context.Background(), "acct")
 	if err != nil || st.SentLastHour != 1 || st.HourCap != cfg.NewHourCap || !st.NewAccount {
 		t.Fatalf("status: %v %+v", err, st)
+	}
+}
+
+// Audit logs from before per-network tool names gain a network and a kind.
+func TestAuditMigration(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	if _, err = db.Exec(`CREATE TABLE mcp_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, tool TEXT NOT NULL,
+		account TEXT NOT NULL, chat_id TEXT NOT NULL, text_hash TEXT NOT NULL, outcome TEXT NOT NULL, rule TEXT NOT NULL,
+		reason TEXT NOT NULL, message_id TEXT NOT NULL);
+		INSERT INTO mcp_audit (ts, tool, account, chat_id, text_hash, outcome, rule, reason, message_id) VALUES
+		(1, 'messages_send', 'telegram:a:b', 'c', 'h', 'sent', '', '', ''), (2, 'messages_reply', 'whatsapp:1', 'c', 'h', 'sent', '', '', ''),
+		(3, 'media_send', 'whatsapp:1', 'c', 'h', 'blocked', 'r', 'why', ''), (4, 'messages_react', 'line:1', 'c', 'h', 'sent', '', '', ''),
+		(5, 'messages_send', 'noprefix', 'c', 'h', 'sent', '', '', '')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second start changes nothing
+		g, err := New(context.Background(), db, DefaultConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		log, err := g.Audit(context.Background(), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range log {
+			got = append(got, e.Network+"/"+e.Kind)
+		}
+		if want := "[/text line/react whatsapp/media whatsapp/reply telegram/text]"; fmt.Sprint(got) != want {
+			t.Fatalf("got %v, want %s", got, want)
+		}
+		if log[2].Reason != "why" || log[2].Tool != "media_send" {
+			t.Fatalf("migration changed an old entry: %+v", log[2])
+		}
 	}
 }

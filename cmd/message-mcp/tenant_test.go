@@ -73,16 +73,16 @@ func TestUsersHaveSeparateAccounts(t *testing.T) {
 	ts := newTestTenants(t, root)
 
 	// Alice links an account; Bob, on the same server, sees none of it.
-	text, _ := callTool(t, ts, "alice", "account_login_start", map[string]any{"network": "alpha"})
+	text, _ := callTool(t, ts, "alice", "login_start", map[string]any{"network": "alpha"})
 	if !bytes.Contains([]byte(text), []byte("needs_input")) {
 		t.Fatalf("alice login start: %s", text)
 	}
-	text, isErr := callTool(t, ts, "alice", "account_login_submit", map[string]any{"values": map[string]any{"username": "alice_on_alpha"}})
+	text, isErr := callTool(t, ts, "alice", "login_submit", map[string]any{"values": map[string]any{"username": "alice_on_alpha"}})
 	if isErr || !bytes.Contains([]byte(text), []byte("complete")) {
 		t.Fatalf("alice login submit: %s", text)
 	}
 	// Bob has no login in progress: Alice's does not leak into his session.
-	if text, isErr = callTool(t, ts, "bob", "account_login_status", nil); !isErr && bytes.Contains([]byte(text), []byte("alice")) {
+	if text, isErr = callTool(t, ts, "bob", "login_status", nil); !isErr && bytes.Contains([]byte(text), []byte("alice")) {
 		t.Fatalf("bob sees alice's login: %s", text)
 	}
 
@@ -108,21 +108,21 @@ func TestUsersHaveSeparateAccounts(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("alice's chat never appeared")
 		}
-		text, _ := callTool(t, ts, "alice", "chats_list", nil)
+		text, _ := callTool(t, ts, "alice", "alpha_chats", nil)
 		var chats []map[string]any
 		if json.Unmarshal([]byte(text), &chats) == nil && len(chats) == 1 {
 			chatID, _ = chats[0]["chat_id"].(string)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	callTool(t, ts, "alice", "messages_send", map[string]any{"chat_id": chatID, "text": "hi from alice"})
+	callTool(t, ts, "alice", "alpha_send", map[string]any{"chat_id": chatID, "text": "hi from alice"})
 	if aliceAudit, _ := callTool(t, ts, "alice", "audit_log", nil); aliceAudit == "No send attempts yet." {
 		t.Fatal("alice's send was not audited")
 	}
 	if bobAudit, _ := callTool(t, ts, "bob", "audit_log", nil); bobAudit != "No send attempts yet." {
 		t.Fatalf("bob sees alice's audit log: %s", bobAudit)
 	}
-	if bobChats, _ := callTool(t, ts, "bob", "chats_list", nil); bytes.Contains([]byte(bobChats), []byte(chatID)) {
+	if bobChats, _ := callTool(t, ts, "bob", "alpha_chats", nil); bytes.Contains([]byte(bobChats), []byte(chatID)) {
 		t.Fatalf("bob sees alice's chat: %s", bobChats)
 	}
 

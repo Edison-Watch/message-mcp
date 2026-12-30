@@ -20,7 +20,7 @@ import time
 
 
 def wait_for_login(tool, args):
-    out = tool("account_login_start", args)
+    out = tool("login_start", args)
     last = None
     deadline = time.monotonic() + 16 * 60
     while out.get("status") != "complete":
@@ -39,7 +39,7 @@ def wait_for_login(tool, args):
         if time.monotonic() >= deadline:
             sys.exit("Login timed out.")
         time.sleep(3)
-        out = tool("account_login_status", {})
+        out = tool("login_status", {})
     if not out.get("login_id"):
         sys.exit("Login completed without an account ID. Cannot verify the connection.")
     return out["login_id"]
@@ -60,7 +60,7 @@ def check_connection(tool, network, login_id, read, *, fresh=False):
             if not read:
                 return
             # Filter before limiting so newer shared rooms cannot hide this login's history.
-            chats = tool("chats_list", {"network": network, "login_id": login_id, "exclusive_only": True, "limit": 5})
+            chats = tool(f"{network}_chats", {"login_id": login_id, "exclusive_only": True, "limit": 5})
             for chat in chats:
                 # Older binaries ignore the filter. Never open an unverified chat.
                 if chat.get("network") != network or chat.get("login_id") != login_id:
@@ -70,7 +70,7 @@ def check_connection(tool, network, login_id, read, *, fresh=False):
                     continue
                 if chat.get("login_scope") != "exclusive":
                     sys.exit("Cannot verify the chat's history scope. Rebuild the MCP binary.")
-                messages = tool("messages_read", {"chat_id": chat["chat_id"], "limit": 1})
+                messages = tool(f"{network}_read", {"chat_id": chat["chat_id"], "limit": 1})
                 if messages and messages[0].get("message_id") and (messages[0].get("text") or messages[0].get("kind")):
                     print("PASS: listed a chat and read a message.", flush=True)
                     return
@@ -112,14 +112,14 @@ def tool_error(name, response):
     """Explain validation failures without echoing private tool or connector output."""
     content = response.get("result", {}).get("content", [])
     reason = content[0].get("text", "") if content else ""
-    if name == "account_login_start":
+    if name == "login_start":
         if reason == "the existing flow requires a supported network and a local browser":
             return reason
         if reason.startswith("unknown network;"):
             return "Unknown network. Check networks_list."
         if reason.startswith("could not start ") and " login (flow " in reason:
             return "Could not start the selected login flow. Check networks_list."
-    if name == "chats_list" and reason.startswith(("unknown login_id on ", "login_id requires ")):
+    if name.endswith("_chats") and reason.startswith("unknown login_id on "):
         return "Check the network and login ID against accounts_list."
     return f"{name} failed. Check the message-mcp log."
 

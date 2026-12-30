@@ -47,26 +47,30 @@ for three operating systems; budget CI time for it.
 
 ## 4. Tools
 
-Network-neutral names, so every network shares one tool set. Every tool takes an optional
-`network`; chat and message IDs are globally unique strings.
+Each network has its own four tools, `<network>_<verb>`, listed only while it has a linked
+account. Linking or unlinking sends `notifications/tools/list_changed`. An unlisted tool still
+answers, with "not linked". Chat and message IDs are globally unique; a tool rejects an ID from
+another network and names the right tool.
 
-| Group | Tools |
+| Tool | Arguments |
 |---|---|
-| Accounts | `accounts_list`, `account_login_start(network)`, `account_login_submit(login_id, values)`, `account_logout(network)` |
-| Chats | `chats_list`, `chats_search(query)`, `chat_info(chat_id)` |
-| Messages | `messages_read(chat_id, limit, before)`, `messages_search(query, chat_id?)`, `messages_send(chat_id, text)`, `messages_reply(message_id, text)`, `messages_react(message_id, emoji)` |
-| Media | `media_download(message_id)` (returns a local file path), `media_send(chat_id, file_path, caption?)` |
-| Groups | `groups_list`, `group_members(chat_id)` (group posting goes through `messages_send`) |
-| Safety | `policy_status` (current limits and remaining budget), `audit_log(limit)` |
+| `<network>_chats` | none: all chats. `query`, `groups_only`, `login_id`, `exclusive_only` (needs `login_id`) filter and combine. `chat_id` alone: details and members. `limit` |
+| `<network>_read` | `chat_id`: history, pages with `before`. `query`: search, in one chat with `chat_id`. `limit`. `media_message_id` alone: its attachment |
+| `<network>_send` | `chat_id`, and `text`, a file (`file_path`, or `file_base64` + `file_name`) or both (`text` is the caption). `reply_to`: a message in that chat |
+| `<network>_react` | `message_id`, `emoji` |
+
+Shared by all networks, always listed: `networks_list`, `accounts_list`, `login_start(network, flow?)`,
+`login_status`, `login_submit(values)`, `logout(network, login_id)`, `policy_status` (current limits and
+remaining budget), `audit_log(limit?)`.
 
 **Linking happens in chat.** bridgev2 already models every network's login as steps:
-user input, cookies, or display-and-wait. `account_login_start` returns the first step
+user input, cookies, or display-and-wait. `login_start` returns the first step
 (for example, a WhatsApp pairing code to type on the phone, or a Telegram code prompt).
-A cookies step is bridgev2's "webview" step. In local mode message-mcp opens the user's Chromium-based browser on the network's own sign-in page with a throwaway profile, the user signs in as usual, and message-mcp reads the listed cookies, local storage, request headers and bodies, and runs the connector's extraction script over the DevTools protocol (`internal/browserlogin`). The user never handles a token. If that window fails or is closed, or no browser is available, a cookies step falls back to the one-use form below. For a password or verification-code step, the user opens a short-lived loopback link and enters values directly in a browser. The agent polls `account_login_status`. Other user-input steps use `account_login_submit`.
+A cookies step is bridgev2's "webview" step. In local mode message-mcp opens the user's Chromium-based browser on the network's own sign-in page with a throwaway profile, the user signs in as usual, and message-mcp reads the listed cookies, local storage, request headers and bodies, and runs the connector's extraction script over the DevTools protocol (`internal/browserlogin`). The user never handles a token. If that window fails or is closed, or no browser is available, a cookies step falls back to the one-use form below. For a password or verification-code step, the user opens a short-lived loopback link and enters values directly in a browser. The agent polls `login_status`. Other user-input steps use `login_submit`.
 
 ## 5. Policy gate (on by default, configurable)
 
-Every send-type tool (`messages_send`, `messages_reply`, `messages_react`, `media_send`) passes
+Every `<network>_send` and `<network>_react` call passes
 the gate before reaching the network. A blocked call returns a clear reason to the agent.
 
 | Rule | Default |
@@ -74,7 +78,7 @@ the gate before reaching the network. A blocked call returns a clear reason to t
 | Reply-first | Can only send in chats with an inbound message in the last 14 days; no cold messages |
 | Rate caps | 30 sends/hour, 200/day per account; 10/hour and 50/day for the first 14 days after linking |
 | No broadcast | Block the same or near-identical text going to more than 3 chats within 10 minutes |
-| Audit log | Append-only local log of every send attempt, allowed or blocked, with the reason |
+| Audit log | Append-only local log of every send attempt, allowed or blocked, with the network, kind (text, reply, media, react) and reason |
 | Kill switch | `MESSAGE_MCP_SENDING=off` disables all sends instantly |
 
 Behavior on send is auto-send when the policy allows. No per-message confirmation by default.
