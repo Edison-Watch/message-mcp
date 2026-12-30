@@ -452,11 +452,6 @@ func (t *Tools) readHistory(ctx context.Context, c *call) (*mcp.CallToolResult, 
 }
 
 func (t *Tools) searchMessages(ctx context.Context, c *call) (*mcp.CallToolResult, error) {
-	if c.str("chat_id") != "" {
-		if _, err := c.portal(ctx); err != nil {
-			return errResult("%v", err)
-		}
-	}
 	evts, err := c.n.MC.Store.SearchMessages(ctx, c.str("query"), id.RoomID(c.str("chat_id")), c.limit(20))
 	if err != nil {
 		return nil, err
@@ -468,6 +463,13 @@ func (t *Tools) searchMessages(ctx context.Context, c *call) (*mcp.CallToolResul
 		}
 	}
 	if len(out) == 0 {
+		// Checked only now: a chat the network deleted has no portal, but its
+		// stored messages stay searchable.
+		if c.str("chat_id") != "" {
+			if _, err := c.portal(ctx); err != nil {
+				return errResult("%v", err)
+			}
+		}
 		return mcp.NewToolResultText("No messages match."), nil
 	}
 	return jsonResult(out)

@@ -14,6 +14,7 @@ import (
 	"github.com/mark3labs/mcp-go/client"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"maunium.net/go/mautrix/id"
 
 	"github.com/Edison-Watch/message-mcp/internal/policy"
 )
@@ -192,6 +193,24 @@ func (h *harness) oneMessage(network, room string, image []byte) (chatID, messag
 		return true
 	})
 	return chatID, messageID
+}
+
+func TestSearchReachesADeletedChat(t *testing.T) {
+	h := setup(t, policy.DefaultConfig())
+	h.link("alpha", "me")
+	chatID, messageID := h.oneMessage("alpha", "room", nil)
+	portal, err := h.nets["alpha"].Bridge.GetPortalByMXID(h.ctx, id.RoomID(chatID))
+	if err != nil || portal == nil {
+		t.Fatalf("portal: %v", err)
+	}
+	text := decode[[]map[string]any](t, h.ok("alpha_read", map[string]any{"chat_id": chatID}))[0]["text"]
+	if err := portal.Delete(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.ok("alpha_read", map[string]any{"chat_id": chatID, "query": text}); !strings.Contains(got, messageID) {
+		t.Errorf("search in the deleted chat: %s", got)
+	}
+	h.wantError("alpha_read", map[string]any{"chat_id": "!none:alpha.mcp.local", "query": text}, "unknown chat_id")
 }
 
 func TestIDsOfAnotherNetworkAreRejected(t *testing.T) {
